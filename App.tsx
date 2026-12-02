@@ -1,45 +1,69 @@
 /**
- * Sample React Native App
- * https://github.com/facebook/react-native
+ * VB Music Video Maker
  *
  * @format
  */
 
-import { NewAppScreen } from '@react-native/new-app-screen';
-import { StatusBar, StyleSheet, useColorScheme, View } from 'react-native';
-import {
-  SafeAreaProvider,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+import { useCallback, useEffect, useState } from 'react';
+import { BackHandler, StatusBar } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { EditorScreen } from './src/screens/EditorScreen';
+import { HomeScreen } from './src/screens/HomeScreen';
+import { VideoTemplate } from './src/types/template';
+
+type AppRoute = 'home' | 'editor';
 
 function App() {
-  const isDarkMode = useColorScheme() === 'dark';
+  const [route, setRoute] = useState<AppRoute>('home');
+  const [activeTemplate, setActiveTemplate] = useState<VideoTemplate | null>(
+    null,
+  );
+
+  const handleStartBlankProject = useCallback(() => {
+    setActiveTemplate(null);
+    setRoute('editor');
+  }, []);
+
+  const handleSelectTemplate = useCallback((template: VideoTemplate) => {
+    setActiveTemplate(template);
+    setRoute('editor');
+  }, []);
+
+  const handleBackToHome = useCallback(() => {
+    setRoute('home');
+  }, []);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      'hardwareBackPress',
+      () => {
+        if (route === 'editor') {
+          setRoute('home');
+          return true;
+        }
+        return false;
+      },
+    );
+    return () => subscription.remove();
+  }, [route]);
 
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} />
-      <AppContent />
+      <StatusBar barStyle="light-content" />
+      {route === 'home' ? (
+        <HomeScreen
+          onStartBlankProject={handleStartBlankProject}
+          onSelectTemplate={handleSelectTemplate}
+        />
+      ) : (
+        <EditorScreen
+          key={activeTemplate?.id ?? 'blank'}
+          initialTemplate={activeTemplate}
+          onBackToHome={handleBackToHome}
+        />
+      )}
     </SafeAreaProvider>
   );
 }
-
-function AppContent() {
-  const safeAreaInsets = useSafeAreaInsets();
-
-  return (
-    <View style={styles.container}>
-      <NewAppScreen
-        templateFileName="App.tsx"
-        safeAreaInsets={safeAreaInsets}
-      />
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-});
 
 export default App;
