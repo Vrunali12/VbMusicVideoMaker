@@ -1,59 +1,77 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS } from '../theme/colors';
+import { SlotValidationSummary } from '../utils/projectValidation';
 
 interface HeaderBarProps {
-  photoCount: number;
-  totalDurationSec: number;
-  templateTitle?: string;
-  onBack?: () => void;
+  templateTitle: string;
+  validation: SlotValidationSummary;
+  onBack: () => void;
+  onPressPreview: () => void;
   onPressExport: () => void;
 }
 
 export function HeaderBar({
-  photoCount,
-  totalDurationSec,
   templateTitle,
+  validation,
   onBack,
+  onPressPreview,
   onPressExport,
 }: HeaderBarProps) {
   return (
     <View style={styles.container}>
       <View style={styles.brandGroup}>
-        {onBack ? (
-          <Pressable
-            onPress={onBack}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.backButton,
-              pressed && styles.exportButtonPressed,
-            ]}>
-            <Text style={styles.backButtonText}>←</Text>
-          </Pressable>
-        ) : (
-          <View style={styles.logoDot} />
-        )}
-        <View>
+        <Pressable
+          onPress={onBack}
+          hitSlop={8}
+          style={({ pressed }) => [
+            styles.backButton,
+            pressed && styles.buttonPressed,
+          ]}>
+          <Text style={styles.backButtonText}>←</Text>
+        </Pressable>
+
+        <View style={styles.titleBlock}>
           <Text style={styles.title} numberOfLines={1}>
-            {templateTitle ? templateTitle : 'VB Video Maker'}
+            {templateTitle}
           </Text>
-          <Text style={styles.subtitle}>
-            {photoCount === 0
-              ? 'No photos selected'
-              : `${photoCount} ${photoCount === 1 ? 'photo' : 'photos'} · ${totalDurationSec.toFixed(1)}s`}
+          <Text
+            style={[
+              styles.subtitle,
+              validation.isComplete && styles.subtitleReady,
+            ]}
+            numberOfLines={1}>
+            {validation.statusLabel} · {validation.totalDurationSec}s
           </Text>
         </View>
       </View>
 
-      <Pressable
-        onPress={onPressExport}
-        style={({ pressed }) => [
-          styles.exportButton,
-          photoCount === 0 && styles.exportButtonMuted,
-          pressed && styles.exportButtonPressed,
-        ]}>
-        <Text style={styles.exportText}>Export MP4</Text>
-      </Pressable>
+      <View style={styles.actionsGroup}>
+        <Pressable
+          onPress={onPressPreview}
+          style={({ pressed }) => [
+            styles.previewButton,
+            !validation.isComplete && styles.previewButtonMuted,
+            pressed && styles.buttonPressed,
+          ]}>
+          <Text
+            style={[
+              styles.previewText,
+              !validation.isComplete && styles.previewTextMuted,
+            ]}>
+            ▶ Preview
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={onPressExport}
+          style={({ pressed }) => [
+            styles.exportButton,
+            pressed && styles.buttonPressed,
+          ]}>
+          <Text style={styles.exportText}>MP4</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -63,8 +81,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
     backgroundColor: COLORS.surface,
@@ -73,8 +91,8 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginRight: 10,
+    gap: 9,
+    marginRight: 8,
   },
   backButton: {
     width: 32,
@@ -91,40 +109,62 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
-  logoDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: COLORS.accent,
+  titleBlock: {
+    flex: 1,
   },
   title: {
     color: COLORS.textPrimary,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
     letterSpacing: 0.2,
   },
   subtitle: {
     color: COLORS.textSecondary,
-    fontSize: 12,
+    fontSize: 11,
     marginTop: 1,
   },
-  exportButton: {
+  subtitleReady: {
+    color: COLORS.success,
+    fontWeight: '600',
+  },
+  actionsGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  previewButton: {
     backgroundColor: COLORS.accent,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
     borderRadius: 999,
   },
-  exportButtonMuted: {
+  previewButtonMuted: {
+    backgroundColor: COLORS.accentSoft,
+    borderWidth: 1,
+    borderColor: COLORS.accent,
+  },
+  previewText: {
+    color: COLORS.white,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  previewTextMuted: {
+    color: COLORS.accent,
+  },
+  exportButton: {
     backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
     borderColor: COLORS.border,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 999,
   },
-  exportButtonPressed: {
-    opacity: 0.8,
+  buttonPressed: {
+    opacity: 0.78,
   },
   exportText: {
-    color: COLORS.white,
-    fontSize: 13,
+    color: COLORS.textMuted,
+    fontSize: 11,
     fontWeight: '700',
   },
 });

@@ -1,7 +1,12 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS } from '../../theme/colors';
 import { VideoTemplate } from '../../types/template';
+import {
+  formatEffectLabel,
+  formatTransitionLabel,
+  getTemplateSummary,
+} from '../../utils/templateUtils';
 
 interface TemplateCardProps {
   template: VideoTemplate;
@@ -14,9 +19,9 @@ export function TemplateCard({
   cardWidth,
   onPress,
 }: TemplateCardProps) {
-  const estimatedDuration = Math.round(
-    template.recommendedPhotos * template.defaultDurationSec,
-  );
+  const summary = getTemplateSummary(template);
+  const leadTransition = summary.uniqueTransitions[0] ?? 'fade';
+  const leadEffect = summary.uniqueEffects[0] ?? 'none';
 
   return (
     <Pressable
@@ -26,32 +31,38 @@ export function TemplateCard({
         { width: cardWidth },
         pressed && styles.cardPressed,
       ]}>
-      <View
-        style={[
-          styles.thumbnail,
-          { backgroundColor: template.secondaryColor },
-        ]}>
-        <View
-          style={[
-            styles.thumbnailAccentBlob,
-            { backgroundColor: template.accentColor },
-          ]}
+      <View style={styles.thumbnailWrapper}>
+        <Image
+          source={template.thumbnail}
+          style={styles.thumbnailImage}
+          resizeMode="cover"
         />
-        <View style={styles.collageCardBack} />
-        <View style={styles.collageCardFront}>
-          <Text style={styles.glyphText}>{template.glyph}</Text>
-          <View style={styles.playPill}>
-            <Text style={styles.playTriangle}>▶</Text>
+
+        <View style={styles.topRow}>
+          <View
+            style={[
+              styles.badgePill,
+              { borderColor: template.accentColor },
+            ]}>
+            <Text style={styles.badgeText}>{template.badgeText}</Text>
+          </View>
+          <View style={styles.ratioPill}>
+            <Text style={styles.ratioText}>{template.aspectRatio}</Text>
           </View>
         </View>
 
-        <View style={styles.topBadge}>
-          <Text style={styles.topBadgeText}>{template.badgeText}</Text>
+        <View style={styles.centerOverlay}>
+          <Text style={styles.sampleHeadline} numberOfLines={2}>
+            {template.headlineSample}
+          </Text>
+          <View style={styles.playCircle}>
+            <Text style={styles.playIcon}>▶</Text>
+          </View>
         </View>
 
-        <View style={styles.bottomMeta}>
-          <Text style={styles.bottomMetaText}>
-            {template.recommendedPhotos} photos · {estimatedDuration}s
+        <View style={styles.bottomBar}>
+          <Text style={styles.slotSummaryText} numberOfLines={1}>
+            {summary.slotLabel} · {summary.totalDurationSec}s
           </Text>
         </View>
       </View>
@@ -64,9 +75,14 @@ export function TemplateCard({
           {template.subtitle}
         </Text>
 
-        <View style={styles.footerRow}>
-          <Text style={styles.categoryLabel}>{template.category}</Text>
-          <Text style={styles.ratioLabel}>{template.aspectRatio}</Text>
+        <View style={styles.tagsRow}>
+          <Text style={[styles.categoryText, { color: template.accentColor }]}>
+            {template.category}
+          </Text>
+          <Text style={styles.styleText} numberOfLines={1}>
+            {formatTransitionLabel(leadTransition)} ·{' '}
+            {formatEffectLabel(leadEffect)}
+          </Text>
         </View>
       </View>
     </Pressable>
@@ -83,105 +99,109 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   cardPressed: {
-    opacity: 0.86,
+    opacity: 0.88,
     transform: [{ scale: 0.985 }],
   },
-  thumbnail: {
-    height: 152,
+  thumbnailWrapper: {
+    height: 184,
     position: 'relative',
-    overflow: 'hidden',
-    justifyContent: 'center',
+    backgroundColor: COLORS.surfaceElevated,
+  },
+  thumbnailImage: {
+    width: '100%',
+    height: '100%',
+  },
+  topRow: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    right: 8,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
   },
-  thumbnailAccentBlob: {
-    position: 'absolute',
-    top: -32,
-    left: -24,
-    width: 140,
-    height: 140,
-    borderRadius: 70,
-    opacity: 0.72,
-  },
-  collageCardBack: {
-    position: 'absolute',
-    width: 74,
-    height: 92,
-    borderRadius: 12,
-    backgroundColor: 'rgba(11, 13, 18, 0.38)',
+  badgePill: {
+    backgroundColor: 'rgba(11, 13, 18, 0.78)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
-    transform: [{ rotate: '-9deg' }, { translateX: -12 }],
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
   },
-  collageCardFront: {
-    width: 76,
-    height: 94,
-    borderRadius: 12,
-    backgroundColor: 'rgba(11, 13, 18, 0.62)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.45)',
+  badgeText: {
+    color: COLORS.white,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  ratioPill: {
+    backgroundColor: 'rgba(11, 13, 18, 0.72)',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  ratioText: {
+    color: COLORS.textPrimary,
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  centerOverlay: {
+    position: 'absolute',
+    top: 36,
+    bottom: 34,
+    left: 10,
+    right: 10,
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 6,
-    transform: [{ rotate: '4deg' }],
+    gap: 8,
   },
-  glyphText: {
-    fontSize: 24,
+  sampleHeadline: {
+    color: COLORS.white,
+    fontSize: 13,
+    fontWeight: '900',
+    textAlign: 'center',
+    letterSpacing: 0.4,
+    textShadowColor: 'rgba(0, 0, 0, 0.85)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 6,
   },
-  playPill: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+  playCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: 'rgba(255, 255, 255, 0.92)',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  playTriangle: {
+  playIcon: {
     color: COLORS.black,
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 11,
+    fontWeight: '900',
     marginLeft: 2,
   },
-  topBadge: {
-    position: 'absolute',
-    top: 8,
-    left: 8,
-    backgroundColor: 'rgba(11, 13, 18, 0.76)',
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
-  },
-  topBadgeText: {
-    color: COLORS.white,
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-  },
-  bottomMeta: {
+  bottomBar: {
     position: 'absolute',
     bottom: 8,
     left: 8,
     right: 8,
-    backgroundColor: 'rgba(11, 13, 18, 0.72)',
+    backgroundColor: 'rgba(11, 13, 18, 0.8)',
     borderRadius: 8,
     paddingHorizontal: 8,
     paddingVertical: 4,
     alignItems: 'center',
   },
-  bottomMetaText: {
+  slotSummaryText: {
     color: COLORS.textPrimary,
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: 10,
+    fontWeight: '700',
   },
   info: {
     padding: 11,
-    gap: 5,
+    gap: 4,
   },
   title: {
     color: COLORS.textPrimary,
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   subtitle: {
     color: COLORS.textSecondary,
@@ -189,25 +209,22 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     minHeight: 30,
   },
-  footerRow: {
+  tagsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: 4,
+    gap: 6,
   },
-  categoryLabel: {
-    color: COLORS.accent,
-    fontSize: 11,
-    fontWeight: '700',
+  categoryText: {
+    fontSize: 10,
+    fontWeight: '800',
   },
-  ratioLabel: {
+  styleText: {
+    flex: 1,
+    textAlign: 'right',
     color: COLORS.textMuted,
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '600',
-    backgroundColor: COLORS.surfaceElevated,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    overflow: 'hidden',
   },
 });

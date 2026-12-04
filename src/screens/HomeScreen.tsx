@@ -8,7 +8,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CategoryChips } from '../components/home/CategoryChips';
-import { HeroCreateCard } from '../components/home/HeroCreateCard';
+import { FeaturedTemplateBanner } from '../components/home/FeaturedTemplateBanner';
 import { HomeHeader } from '../components/home/HomeHeader';
 import { TemplateCard } from '../components/home/TemplateCard';
 import { TemplatePreviewModal } from '../components/home/TemplatePreviewModal';
@@ -17,17 +17,13 @@ import { COLORS } from '../theme/colors';
 import { TemplateCategory, VideoTemplate } from '../types/template';
 
 interface HomeScreenProps {
-  onStartBlankProject: () => void;
   onSelectTemplate: (template: VideoTemplate) => void;
 }
 
 const HORIZONTAL_PADDING = 16;
 const COLUMN_GAP = 12;
 
-export function HomeScreen({
-  onStartBlankProject,
-  onSelectTemplate,
-}: HomeScreenProps) {
+export function HomeScreen({ onSelectTemplate }: HomeScreenProps) {
   const safeAreaInsets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [selectedCategory, setSelectedCategory] =
@@ -41,16 +37,26 @@ export function HomeScreen({
     return Math.floor(availableWidth / 2);
   }, [width]);
 
+  const featuredTemplate = useMemo(
+    () =>
+      SAMPLE_TEMPLATES.find(item => item.isFeatured) ?? SAMPLE_TEMPLATES[0],
+    [],
+  );
+
   const filteredTemplates = useMemo(() => {
     if (selectedCategory === 'All') {
       return SAMPLE_TEMPLATES;
     }
     if (selectedCategory === 'Trending') {
       return SAMPLE_TEMPLATES.filter(
-        item => item.category === 'Trending' || item.isTrending,
+        item => item.isTrending || item.tags.includes('Trending'),
       );
     }
-    return SAMPLE_TEMPLATES.filter(item => item.category === selectedCategory);
+    return SAMPLE_TEMPLATES.filter(
+      item =>
+        item.category === selectedCategory ||
+        item.tags.includes(selectedCategory),
+    );
   }, [selectedCategory]);
 
   const handleUseTemplate = useCallback(
@@ -70,7 +76,7 @@ export function HomeScreen({
           paddingBottom: safeAreaInsets.bottom,
         },
       ]}>
-      <HomeHeader onCreateVideo={onStartBlankProject} />
+      <HomeHeader templateCount={SAMPLE_TEMPLATES.length} />
 
       <FlatList
         data={filteredTemplates}
@@ -81,12 +87,15 @@ export function HomeScreen({
         contentContainerStyle={styles.listContent}
         ListHeaderComponent={
           <View>
-            <HeroCreateCard onStartCreating={onStartBlankProject} />
+            <FeaturedTemplateBanner
+              template={featuredTemplate}
+              onPreviewTemplate={setPreviewTemplate}
+            />
 
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Video Templates</Text>
+              <Text style={styles.sectionTitle}>Ready-Made Templates</Text>
               <Text style={styles.sectionCount}>
-                {filteredTemplates.length} styles
+                {filteredTemplates.length} templates
               </Text>
             </View>
 

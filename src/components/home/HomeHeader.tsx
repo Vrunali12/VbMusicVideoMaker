@@ -1,12 +1,12 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { COLORS } from '../../theme/colors';
 
 interface HomeHeaderProps {
-  onCreateVideo: () => void;
+  templateCount: number;
 }
 
-export function HomeHeader({ onCreateVideo }: HomeHeaderProps) {
+export function HomeHeader({ templateCount }: HomeHeaderProps) {
   return (
     <View style={styles.container}>
       <View style={styles.brandRow}>
@@ -18,19 +18,14 @@ export function HomeHeader({ onCreateVideo }: HomeHeaderProps) {
             VB Music Video Maker
           </Text>
           <Text style={styles.tagline} numberOfLines={1}>
-            Photo Slideshow &amp; MP4 Studio
+            Photo &amp; Video Template Studio
           </Text>
         </View>
       </View>
 
-      <Pressable
-        onPress={onCreateVideo}
-        style={({ pressed }) => [
-          styles.createPill,
-          pressed && styles.createPillPressed,
-        ]}>
-        <Text style={styles.createPillText}>+ Create</Text>
-      </Pressable>
+      <View style={styles.countPill}>
+        <Text style={styles.countText}>{templateCount} Templates</Text>
+      </View>
     </View>
   );
 }
@@ -81,20 +76,17 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 1,
   },
-  createPill: {
-    backgroundColor: COLORS.accentSoft,
+  countPill: {
+    backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
-    borderColor: COLORS.accent,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
+    borderColor: COLORS.border,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
     borderRadius: 999,
   },
-  createPillPressed: {
-    opacity: 0.78,
-  },
-  createPillText: {
-    color: COLORS.accent,
-    fontSize: 13,
+  countText: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
     fontWeight: '700',
   },
 });

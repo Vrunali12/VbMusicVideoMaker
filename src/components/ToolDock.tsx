@@ -6,195 +6,263 @@ import {
   Text,
   View,
 } from 'react-native';
-import { ASPECT_RATIO_OPTIONS, EDITOR_TABS } from '../constants/editorPresets';
+import { EDITOR_TABS } from '../constants/editorPresets';
+import { SampleMusicTrack } from '../data/sampleMusic';
+import { AudioPreviewPlaybackInfo } from '../services/audioPreview';
 import { COLORS } from '../theme/colors';
-import { AspectRatio, EditorTab } from '../types/project';
+import {
+  EditableTextOverlay,
+  EditorTab,
+  EffectType,
+  MusicTrack,
+  TemplateSlotState,
+  TransitionType,
+} from '../types/project';
+import { VideoTemplate } from '../types/template';
+import { SlotValidationSummary } from '../utils/projectValidation';
+import {
+  formatEffectLabel,
+  formatTransitionLabel,
+} from '../utils/templateUtils';
+import { EffectsPanel } from './editor/EffectsPanel';
+import { MusicPanel } from './editor/MusicPanel';
+import { TextOverlayPanel } from './editor/TextOverlayPanel';
+import { TransitionsPanel } from './editor/TransitionsPanel';
 
 interface ToolDockProps {
+  template: VideoTemplate;
   activeTab: EditorTab;
   onSelectTab: (tab: EditorTab) => void;
-  hasPhotos: boolean;
-  canMoveLeft: boolean;
-  canMoveRight: boolean;
-  aspectRatio: AspectRatio;
-  onChangeAspectRatio: (ratio: AspectRatio) => void;
-  onAddPhotos: () => void;
-  onMoveLeft: () => void;
-  onMoveRight: () => void;
-  onRemoveSelected: () => void;
-  onClearAll: () => void;
+  selectedSlotState: TemplateSlotState;
+  defaultSlotTransition: TransitionType;
+  defaultSlotEffect: EffectType;
+  validation: SlotValidationSummary;
+  onPickSelectedSlot: () => void;
+  onAutoFillPhotos: () => void;
+  onClearSelectedSlot: () => void;
+  onClearAllSlots: () => void;
+  currentMusic: MusicTrack | null;
+  previewingTrackId: string | null;
+  previewInfo: AudioPreviewPlaybackInfo | null;
+  onToggleMusicPreview: (track: SampleMusicTrack) => void;
+  onToggleCurrentMusicPreview: () => void;
+  onSelectMusicTrack: (track: SampleMusicTrack) => void;
+  onPickDeviceAudio: () => void;
+  onChangeMusicVolume: (volume: number) => void;
+  onToggleMusicFadeOut: () => void;
+  onRemoveMusic: () => void;
+  onResetDefaultMusic: () => void;
+  onSelectSlotTransition: (transition: TransitionType) => void;
+  onApplyTransitionToAll: () => void;
+  onReplayTransition: () => void;
+  onResetSlotTransition: () => void;
+  onSelectSlotEffect: (effect: EffectType) => void;
+  onApplyEffectToAll: () => void;
+  onResetSlotEffect: () => void;
+  textOverlays: ReadonlyArray<EditableTextOverlay>;
+  selectedOverlayId: string | null;
+  isKeyboardVisible: boolean;
+  onSelectOverlay: (id: string) => void;
+  onUpdateOverlay: (
+    id: string,
+    patch: Partial<EditableTextOverlay>,
+  ) => void;
+  onResetOverlay: (id: string) => void;
 }
 
-const UPCOMING_TAB_COPY: Record<
-  Exclude<EditorTab, 'photos'>,
-  { title: string; description: string }
-> = {
-  music: {
-    title: 'Music & Audio Timing (Step 2 / 3)',
-    description:
-      'Add bundled sample tracks or device audio files, adjust volume, and set the music start offset.',
-  },
-  transitions: {
-    title: 'Slide Transitions (Step 4)',
-    description:
-      'Choose Fade, Slide, Zoom, or Wipe transitions between photos and preview them live.',
-  },
-  effects: {
-    title: 'Visual Effects & Filters (Step 4)',
-    description:
-      'Apply Warm, Cool, Vintage, B&W, or Vibrant color grades to your video slides.',
-  },
-  timing: {
-    title: 'Photo Duration & Sync (Step 2)',
-    description:
-      'Set global or per-photo slide duration and align photo timing with your music track.',
-  },
-};
-
 export function ToolDock({
+  template,
   activeTab,
   onSelectTab,
-  hasPhotos,
-  canMoveLeft,
-  canMoveRight,
-  aspectRatio,
-  onChangeAspectRatio,
-  onAddPhotos,
-  onMoveLeft,
-  onMoveRight,
-  onRemoveSelected,
-  onClearAll,
+  selectedSlotState,
+  defaultSlotTransition,
+  defaultSlotEffect,
+  validation,
+  onPickSelectedSlot,
+  onAutoFillPhotos,
+  onClearSelectedSlot,
+  onClearAllSlots,
+  currentMusic,
+  previewingTrackId,
+  previewInfo,
+  onToggleMusicPreview,
+  onToggleCurrentMusicPreview,
+  onSelectMusicTrack,
+  onPickDeviceAudio,
+  onChangeMusicVolume,
+  onToggleMusicFadeOut,
+  onRemoveMusic,
+  onResetDefaultMusic,
+  onSelectSlotTransition,
+  onApplyTransitionToAll,
+  onReplayTransition,
+  onResetSlotTransition,
+  onSelectSlotEffect,
+  onApplyEffectToAll,
+  onResetSlotEffect,
+  textOverlays,
+  selectedOverlayId,
+  isKeyboardVisible,
+  onSelectOverlay,
+  onUpdateOverlay,
+  onResetOverlay,
 }: ToolDockProps) {
+  const { slot, media } = selectedSlotState;
+  const typeLabel =
+    slot.acceptedType === 'video'
+      ? 'Video'
+      : slot.acceptedType === 'photo'
+        ? 'Photo'
+        : 'Clip';
+
+  const emptyPhotoCount = validation.emptyPhotoSlotIds.length;
+
   return (
     <View style={styles.container}>
-      {activeTab === 'photos' ? (
+      {activeTab === 'slots' ? (
         <View style={styles.panel}>
+          <View style={styles.slotMetaRow}>
+            <Text style={styles.slotMetaTitle} numberOfLines={1}>
+              #{slot.index} {slot.label}
+            </Text>
+            <Text style={styles.slotMetaDetails} numberOfLines={1}>
+              {typeLabel} · {slot.durationSec}s ·{' '}
+              {formatTransitionLabel(slot.transition)} ·{' '}
+              {formatEffectLabel(slot.effect)}
+            </Text>
+          </View>
+
           <View style={styles.actionRow}>
             <Pressable
-              onPress={onAddPhotos}
+              onPress={onPickSelectedSlot}
               style={({ pressed }) => [
                 styles.actionButton,
                 styles.actionPrimary,
                 pressed && styles.pressed,
               ]}>
-              <Text style={styles.actionPrimaryText}>+ Gallery Photos</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={onMoveLeft}
-              disabled={!canMoveLeft}
-              style={({ pressed }) => [
-                styles.actionButton,
-                !canMoveLeft && styles.actionDisabled,
-                pressed && canMoveLeft && styles.pressed,
-              ]}>
-              <Text
-                style={[
-                  styles.actionText,
-                  !canMoveLeft && styles.actionTextDisabled,
-                ]}>
-                ← Move
+              <Text style={styles.actionPrimaryText}>
+                {media ? `Replace ${typeLabel}` : `+ Select ${typeLabel}`}
               </Text>
             </Pressable>
 
-            <Pressable
-              onPress={onMoveRight}
-              disabled={!canMoveRight}
-              style={({ pressed }) => [
-                styles.actionButton,
-                !canMoveRight && styles.actionDisabled,
-                pressed && canMoveRight && styles.pressed,
-              ]}>
-              <Text
-                style={[
-                  styles.actionText,
-                  !canMoveRight && styles.actionTextDisabled,
+            {emptyPhotoCount > 0 ? (
+              <Pressable
+                onPress={onAutoFillPhotos}
+                style={({ pressed }) => [
+                  styles.actionButton,
+                  styles.actionSecondary,
+                  pressed && styles.pressed,
                 ]}>
-                Move →
-              </Text>
-            </Pressable>
+                <Text style={styles.actionSecondaryText}>
+                  Fill Photos ({emptyPhotoCount})
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {media ? (
+              <Pressable
+                onPress={onClearSelectedSlot}
+                style={({ pressed }) => [
+                  styles.smallAction,
+                  pressed && styles.pressed,
+                ]}>
+                <Text style={styles.smallActionText}>Remove</Text>
+              </Pressable>
+            ) : null}
           </View>
 
-          <View style={styles.secondaryRow}>
-            <View style={styles.ratioGroup}>
-              <Text style={styles.ratioLabel}>Ratio</Text>
-              {ASPECT_RATIO_OPTIONS.map(option => {
-                const selected = option.key === aspectRatio;
-                return (
-                  <Pressable
-                    key={option.key}
-                    onPress={() => onChangeAspectRatio(option.key)}
-                    style={[
-                      styles.ratioChip,
-                      selected && styles.ratioChipActive,
-                    ]}>
-                    <Text
-                      style={[
-                        styles.ratioChipText,
-                        selected && styles.ratioChipTextActive,
-                      ]}>
-                      {option.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+          <View style={styles.footerInfoRow}>
+            <Text style={styles.canvasInfoText}>
+              Canvas: {template.aspectRatio} · {template.renderConfig.width}×
+              {template.renderConfig.height} · {template.renderConfig.fps}fps
+            </Text>
 
-            {hasPhotos ? (
-              <View style={styles.dangerGroup}>
-                <Pressable
-                  onPress={onRemoveSelected}
-                  style={({ pressed }) => [
-                    styles.smallButton,
-                    pressed && styles.pressed,
-                  ]}>
-                  <Text style={styles.smallButtonText}>Remove</Text>
-                </Pressable>
-                <Pressable
-                  onPress={onClearAll}
-                  style={({ pressed }) => [
-                    styles.smallButton,
-                    styles.clearButton,
-                    pressed && styles.pressed,
-                  ]}>
-                  <Text style={styles.clearButtonText}>Clear</Text>
-                </Pressable>
-              </View>
+            {validation.filledCount > 0 ? (
+              <Pressable
+                onPress={onClearAllSlots}
+                style={({ pressed }) => [
+                  styles.clearLink,
+                  pressed && styles.pressed,
+                ]}>
+                <Text style={styles.clearLinkText}>Clear All</Text>
+              </Pressable>
             ) : null}
           </View>
         </View>
-      ) : (
-        <View style={styles.upcomingPanel}>
-          <Text style={styles.upcomingTitle}>
-            {UPCOMING_TAB_COPY[activeTab].title}
-          </Text>
-          <Text style={styles.upcomingDescription}>
-            {UPCOMING_TAB_COPY[activeTab].description}
-          </Text>
-        </View>
-      )}
+      ) : null}
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.tabBar}>
-        {EDITOR_TABS.map(tab => {
-          const isActive = tab.key === activeTab;
-          return (
-            <Pressable
-              key={tab.key}
-              onPress={() => onSelectTab(tab.key)}
-              style={[styles.tabButton, isActive && styles.tabButtonActive]}>
-              <Text style={[styles.tabText, isActive && styles.tabTextActive]}>
-                {tab.label}
-              </Text>
-              {tab.badge ? (
-                <Text style={styles.tabBadge}>{tab.badge}</Text>
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      {activeTab === 'music' ? (
+        <MusicPanel
+          defaultPreset={template.defaultMusic}
+          currentMusic={currentMusic}
+          previewingTrackId={previewingTrackId}
+          previewInfo={previewInfo}
+          onTogglePreview={onToggleMusicPreview}
+          onToggleCurrentMusicPreview={onToggleCurrentMusicPreview}
+          onSelectTrack={onSelectMusicTrack}
+          onPickDeviceAudio={onPickDeviceAudio}
+          onChangeVolume={onChangeMusicVolume}
+          onToggleFadeOut={onToggleMusicFadeOut}
+          onRemoveMusic={onRemoveMusic}
+          onResetDefaultMusic={onResetDefaultMusic}
+        />
+      ) : null}
+
+      {activeTab === 'transitions' ? (
+        <TransitionsPanel
+          selectedSlotState={selectedSlotState}
+          defaultTransition={defaultSlotTransition}
+          onSelectTransition={onSelectSlotTransition}
+          onApplyToAll={onApplyTransitionToAll}
+          onReplayTransition={onReplayTransition}
+          onResetSlotTransition={onResetSlotTransition}
+        />
+      ) : null}
+
+      {activeTab === 'effects' ? (
+        <EffectsPanel
+          selectedSlotState={selectedSlotState}
+          defaultEffect={defaultSlotEffect}
+          onSelectEffect={onSelectSlotEffect}
+          onApplyToAll={onApplyEffectToAll}
+          onResetSlotEffect={onResetSlotEffect}
+        />
+      ) : null}
+
+      {activeTab === 'text' ? (
+        <TextOverlayPanel
+          overlays={textOverlays}
+          selectedOverlayId={selectedOverlayId}
+          allowTextEdit={template.renderConfig.allowTextEdit}
+          isKeyboardVisible={isKeyboardVisible}
+          onSelectOverlay={onSelectOverlay}
+          onUpdateOverlay={onUpdateOverlay}
+          onResetOverlay={onResetOverlay}
+        />
+      ) : null}
+
+      {!(isKeyboardVisible && activeTab === 'text') ? (
+        <ScrollView
+          horizontal
+          keyboardShouldPersistTaps="handled"
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.tabBar}>
+          {EDITOR_TABS.map(tab => {
+            const isActive = tab.key === activeTab;
+            return (
+              <Pressable
+                key={tab.key}
+                onPress={() => onSelectTab(tab.key)}
+                style={[styles.tabButton, isActive && styles.tabButtonActive]}>
+                <Text
+                  style={[styles.tabText, isActive && styles.tabTextActive]}>
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : null}
     </View>
   );
 }
@@ -207,9 +275,26 @@ const styles = StyleSheet.create({
   },
   panel: {
     paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingTop: 10,
     paddingBottom: 10,
-    gap: 10,
+    gap: 9,
+  },
+  slotMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  slotMetaTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  slotMetaDetails: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
   },
   actionRow: {
     flexDirection: 'row',
@@ -222,109 +307,67 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     borderRadius: 10,
     paddingVertical: 10,
+    paddingHorizontal: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   actionPrimary: {
-    flex: 1.4,
     backgroundColor: COLORS.accentSoft,
     borderColor: COLORS.accent,
   },
-  actionDisabled: {
-    opacity: 0.45,
-  },
-  pressed: {
-    opacity: 0.78,
-  },
-  actionPrimaryText: {
-    color: COLORS.accent,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  actionText: {
-    color: COLORS.textPrimary,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  actionTextDisabled: {
-    color: COLORS.textMuted,
-  },
-  secondaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  ratioGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  ratioLabel: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
-    marginRight: 2,
-  },
-  ratioChip: {
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 8,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  ratioChipActive: {
+  actionSecondary: {
     backgroundColor: COLORS.secondarySoft,
     borderColor: COLORS.secondaryAccent,
   },
-  ratioChipText: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    fontWeight: '600',
+  actionPrimaryText: {
+    color: COLORS.accent,
+    fontSize: 12,
+    fontWeight: '800',
   },
-  ratioChipTextActive: {
+  actionSecondaryText: {
     color: COLORS.textPrimary,
+    fontSize: 12,
+    fontWeight: '700',
   },
-  dangerGroup: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  smallButton: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+  smallAction: {
     backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
     borderColor: COLORS.border,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  smallButtonText: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  clearButton: {
-    borderColor: 'rgba(239, 68, 68, 0.45)',
-  },
-  clearButtonText: {
-    color: COLORS.danger,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  upcomingPanel: {
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  upcomingTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  upcomingDescription: {
+  smallActionText: {
     color: COLORS.textSecondary,
     fontSize: 12,
-    lineHeight: 18,
+    fontWeight: '700',
+  },
+  footerInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  canvasInfoText: {
+    color: COLORS.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  clearLink: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.45)',
+  },
+  clearLinkText: {
+    color: COLORS.danger,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  pressed: {
+    opacity: 0.78,
   },
   tabBar: {
     paddingHorizontal: 12,
@@ -334,10 +377,7 @@ const styles = StyleSheet.create({
     borderTopColor: COLORS.border,
   },
   tabButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 999,
     backgroundColor: COLORS.surfaceElevated,
@@ -355,10 +395,5 @@ const styles = StyleSheet.create({
   },
   tabTextActive: {
     color: COLORS.white,
-  },
-  tabBadge: {
-    color: COLORS.textMuted,
-    fontSize: 10,
-    fontWeight: '600',
   },
 });

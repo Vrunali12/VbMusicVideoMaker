@@ -11,56 +11,43 @@ import { EditorScreen } from './src/screens/EditorScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { VideoTemplate } from './src/types/template';
 
-type AppRoute = 'home' | 'editor';
-
 function App() {
-  const [route, setRoute] = useState<AppRoute>('home');
-  const [activeTemplate, setActiveTemplate] = useState<VideoTemplate | null>(
-    null,
-  );
-
-  const handleStartBlankProject = useCallback(() => {
-    setActiveTemplate(null);
-    setRoute('editor');
-  }, []);
+  const [selectedTemplate, setSelectedTemplate] =
+    useState<VideoTemplate | null>(null);
 
   const handleSelectTemplate = useCallback((template: VideoTemplate) => {
-    setActiveTemplate(template);
-    setRoute('editor');
+    setSelectedTemplate(template);
   }, []);
 
   const handleBackToHome = useCallback(() => {
-    setRoute('home');
+    setSelectedTemplate(null);
   }, []);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
-        if (route === 'editor') {
-          setRoute('home');
+        if (selectedTemplate) {
+          setSelectedTemplate(null);
           return true;
         }
         return false;
       },
     );
     return () => subscription.remove();
-  }, [route]);
+  }, [selectedTemplate]);
 
   return (
     <SafeAreaProvider>
       <StatusBar barStyle="light-content" />
-      {route === 'home' ? (
-        <HomeScreen
-          onStartBlankProject={handleStartBlankProject}
-          onSelectTemplate={handleSelectTemplate}
-        />
-      ) : (
+      {selectedTemplate ? (
         <EditorScreen
-          key={activeTemplate?.id ?? 'blank'}
-          initialTemplate={activeTemplate}
+          key={selectedTemplate.id}
+          template={selectedTemplate}
           onBackToHome={handleBackToHome}
         />
+      ) : (
+        <HomeScreen onSelectTemplate={handleSelectTemplate} />
       )}
     </SafeAreaProvider>
   );
