@@ -6,11 +6,13 @@ import { TemplateCategory } from '../../types/template';
 
 interface CategoryChipsProps {
   selectedCategory: TemplateCategory;
+  favoriteCount?: number;
   onSelectCategory: (category: TemplateCategory) => void;
 }
 
 export function CategoryChips({
   selectedCategory,
+  favoriteCount = 0,
   onSelectCategory,
 }: CategoryChipsProps) {
   return (
@@ -20,6 +22,12 @@ export function CategoryChips({
       contentContainerStyle={styles.container}>
       {TEMPLATE_CATEGORIES.map(category => {
         const isActive = category === selectedCategory;
+        const label =
+          category === 'Favorites' && favoriteCount > 0
+            ? `♥ Favorites (${favoriteCount})`
+            : category === 'Favorites'
+              ? '♥ Favorites'
+              : category;
         return (
           <Pressable
             key={category}
@@ -30,7 +38,7 @@ export function CategoryChips({
               pressed && styles.chipPressed,
             ]}>
             <Text style={[styles.chipText, isActive && styles.chipTextActive]}>
-              {category}
+              {label}
             </Text>
           </Pressable>
         );

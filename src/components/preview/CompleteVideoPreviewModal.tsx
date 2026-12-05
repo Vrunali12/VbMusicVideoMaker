@@ -21,7 +21,7 @@ import {
   stopAudioPreview,
 } from '../../services/audioPreview';
 import { COLORS } from '../../theme/colors';
-import { TemplateProject } from '../../types/project';
+import { TemplateProject, TemplateSlotState } from '../../types/project';
 import { formatTransitionLabel } from '../../utils/templateUtils';
 import {
   buildTimelineSegments,
@@ -30,11 +30,10 @@ import {
   getActiveSegmentAtTime,
   getActiveTextOverlaysAtTime,
 } from '../../utils/timelineEngine';
+import { InteractiveTextLayerCanvas } from '../editor/InteractiveTextLayerCanvas';
 import {
   ASPECT_RATIO_VALUES,
   EffectOverlayLayer,
-  getOverlayFontStyle,
-  getTextEntranceStyle,
   getTransitionAnimatedStyle,
 } from './previewVisuals';
 import { VbVideoPlayer } from './VbVideoPlayer';
@@ -58,13 +57,17 @@ export function CompleteVideoPreviewModal({
   const [seekVersion, setSeekVersion] = useState(0);
   const [seekTargetClipMs, setSeekTargetClipMs] = useState(0);
   const [barWidth, setBarWidth] = useState(1);
+  const [outgoingSlotState, setOutgoingSlotState] =
+    useState<TemplateSlotState | null>(null);
 
   const transitionAnim = useRef(new Animated.Value(1)).current;
   const flashVeilAnim = useRef(new Animated.Value(0)).current;
   const audioStartedRef = useRef(false);
   const lastAudioVolumeRef = useRef(-1);
   const prevSegmentIndexRef = useRef(-1);
+  const prevSlotStateRef = useRef<TemplateSlotState | null>(null);
   const currentTimeRef = useRef(0);
+  const isManualSeekRef = useRef(false);
 
   const { segments, totalDurationSec } = useMemo(
     () => buildTimelineSegments(project.slots),
@@ -91,6 +94,7 @@ export function CompleteVideoPreviewModal({
         project.music.fadeOut,
         startSec,
         totalDurationSec,
+        Boolean(project.music.fadeIn),
       );
       lastAudioVolumeRef.current = vol;
       audioStartedRef.current = true;
@@ -121,7 +125,9 @@ export function CompleteVideoPreviewModal({
     setCurrentTimeSec(0);
     setVideoError(null);
     setIsBuffering(false);
+    setOutgoingSlotState(null);
     prevSegmentIndexRef.current = -1;
+    prevSlotStateRef.current = null;
     setSeekTargetClipMs(0);
     setSeekVersion(v => v + 1);
     setIsPlaying(true);
@@ -149,31 +155,47 @@ export function CompleteVideoPreviewModal({
 
   // Trigger transition animation when entering a new slot
   const activeSegmentIndex = activeState?.segmentIndex ?? -1;
-  const activeTransition = activeState?.segment.slotState.slot.transition ?? 'none';
+  const activeSlotState = activeState?.segment.slotState ?? null;
+  const activeTransition = activeSlotState?.slot.transition ?? 'none';
 
   useEffect(() => {
-    if (!visible || activeSegmentIndex < 0) {
+    if (!visible || activeSegmentIndex < 0 || !activeSlotState) {
       return;
     }
     if (prevSegmentIndexRef.current === activeSegmentIndex) {
       return;
     }
+
+    const previousSlot = prevSlotStateRef.current;
     prevSegmentIndexRef.current = activeSegmentIndex;
+    prevSlotStateRef.current = activeSlotState;
     setVideoError(null);
     setIsBuffering(false);
 
+    if (isManualSeekRef.current) {
+      isManualSeekRef.current = false;
+    } else {
+      setSeekTargetClipMs(0);
+    }
+
     if (activeTransition === 'none') {
+      setOutgoingSlotState(null);
       transitionAnim.setValue(1);
       flashVeilAnim.setValue(0);
       return;
     }
 
+    setOutgoingSlotState(previousSlot);
     transitionAnim.setValue(0);
     Animated.timing(transitionAnim, {
       toValue: 1,
       duration: 550,
       useNativeDriver: true,
-    }).start();
+    }).start(({ finished }) => {
+      if (finished) {
+        setOutgoingSlotState(null);
+      }
+    });
 
     if (activeTransition === 'flash' || activeTransition === 'blur') {
       flashVeilAnim.setValue(activeTransition === 'flash' ? 0.85 : 0.45);
@@ -187,6 +209,7 @@ export function CompleteVideoPreviewModal({
     }
   }, [
     activeSegmentIndex,
+    activeSlotState,
     activeTransition,
     flashVeilAnim,
     transitionAnim,
@@ -226,6 +249,7 @@ export function CompleteVideoPreviewModal({
           project.music.fadeOut,
           nextTime,
           totalDurationSec,
+          Boolean(project.music.fadeIn),
         );
         if (Math.abs(effVol - lastAudioVolumeRef.current) >= 0.04) {
           lastAudioVolumeRef.current = effVol;
@@ -250,7 +274,9 @@ export function CompleteVideoPreviewModal({
     if (currentTimeRef.current >= totalDurationSec) {
       currentTimeRef.current = 0;
       setCurrentTimeSec(0);
+      setOutgoingSlotState(null);
       prevSegmentIndexRef.current = -1;
+      prevSlotStateRef.current = null;
       setSeekTargetClipMs(0);
       setSeekVersion(v => v + 1);
       setIsPlaying(true);
@@ -276,7 +302,9 @@ export function CompleteVideoPreviewModal({
     setCurrentTimeSec(0);
     setVideoError(null);
     setIsBuffering(false);
+    setOutgoingSlotState(null);
     prevSegmentIndexRef.current = -1;
+    prevSlotStateRef.current = null;
     setSeekTargetClipMs(0);
     setSeekVersion(v => v + 1);
     setIsPlaying(true);
@@ -291,6 +319,7 @@ export function CompleteVideoPreviewModal({
 
       const targetState = getActiveSegmentAtTime(segments, clamped);
       if (targetState) {
+        isManualSeekRef.current = true;
         setSeekTargetClipMs(Math.round(targetState.localTimeSec * 1000));
         setSeekVersion(v => v + 1);
       }
@@ -302,6 +331,7 @@ export function CompleteVideoPreviewModal({
           project.music.fadeOut,
           clamped,
           totalDurationSec,
+          Boolean(project.music.fadeIn),
         );
         lastAudioVolumeRef.current = effVol;
         setAudioPreviewVolume(effVol).catch(() => {});
@@ -388,10 +418,32 @@ export function CompleteVideoPreviewModal({
               styles.canvas,
               { aspectRatio: ASPECT_RATIO_VALUES[project.template.aspectRatio] },
             ]}>
+            {outgoingSlotState ? (
+              <View pointerEvents="none" style={styles.outgoingLayer}>
+                {outgoingSlotState.media ? (
+                  outgoingSlotState.media.kind === 'photo' ? (
+                    <Image
+                      source={{ uri: outgoingSlotState.media.uri }}
+                      style={styles.mediaFill}
+                      resizeMode="cover"
+                    />
+                  ) : null
+                ) : (
+                  <Image
+                    source={project.template.thumbnail}
+                    style={styles.mediaFill}
+                    resizeMode="cover"
+                  />
+                )}
+                <EffectOverlayLayer effect={outgoingSlotState.slot.effect} />
+              </View>
+            ) : null}
+
             <Animated.View style={[styles.mediaLayer, animStyle]}>
               {media ? (
                 media.kind === 'video' ? (
                   <VbVideoPlayer
+                    key={slot?.id ?? 'video'}
                     sourceUri={media.uri}
                     paused={!isPlaying}
                     volume={project.music ? 0 : 1}
@@ -409,11 +461,20 @@ export function CompleteVideoPreviewModal({
                   />
                 )
               ) : (
-                <Image
-                  source={project.template.thumbnail}
-                  style={styles.mediaFill}
-                  resizeMode="cover"
-                />
+                <View style={styles.emptySlotStage}>
+                  <Image
+                    source={project.template.thumbnail}
+                    style={styles.emptySlotImage}
+                    resizeMode="cover"
+                  />
+                  {slot ? (
+                    <View style={styles.emptySlotOverlay}>
+                      <Text style={styles.emptySlotLabel}>
+                        Slot #{slot.index} · No Media Assigned
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
               )}
             </Animated.View>
 
@@ -424,38 +485,16 @@ export function CompleteVideoPreviewModal({
               style={[styles.flashVeil, { opacity: flashVeilAnim }]}
             />
 
-            {activeOverlays.map(({ overlay, localProgress }) => {
-              const posStyle =
-                overlay.position === 'top'
-                  ? styles.textTop
-                  : overlay.position === 'center'
-                    ? styles.textCenter
-                    : styles.textBottom;
-              return (
-                <View
-                  key={overlay.id}
-                  pointerEvents="none"
-                  style={[
-                    styles.textWrap,
-                    posStyle,
-                    getTextEntranceStyle(overlay.animation, localProgress),
-                  ]}>
-                  <Text
-                    style={[
-                      styles.overlayText,
-                      getOverlayFontStyle(overlay.style),
-                      {
-                        color: overlay.color,
-                        fontSize: overlay.fontSize,
-                        textAlign: overlay.alignment,
-                      },
-                      overlay.style === 'minimalTag' && styles.minimalTagPill,
-                    ]}>
-                    {overlay.text}
-                  </Text>
-                </View>
-              );
-            })}
+            <InteractiveTextLayerCanvas
+              overlays={activeOverlays.map(item => item.overlay)}
+              overlayProgressMap={Object.fromEntries(
+                activeOverlays.map(item => [
+                  item.overlay.id,
+                  item.localProgress,
+                ]),
+              )}
+              interactive={false}
+            />
 
             {isBuffering ? (
               <View style={styles.bufferingOverlay}>
@@ -635,6 +674,37 @@ const styles = StyleSheet.create({
   mediaLayer: {
     width: '100%',
     height: '100%',
+  },
+  outgoingLayer: {
+    position: 'absolute',
+    inset: 0,
+  },
+  emptySlotStage: {
+    width: '100%',
+    height: '100%',
+    position: 'relative',
+  },
+  emptySlotImage: {
+    width: '100%',
+    height: '100%',
+    opacity: 0.4,
+  },
+  emptySlotOverlay: {
+    position: 'absolute',
+    inset: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 16,
+  },
+  emptySlotLabel: {
+    color: COLORS.textPrimary,
+    fontSize: 12,
+    fontWeight: '700',
+    backgroundColor: 'rgba(11, 13, 18, 0.78)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    overflow: 'hidden',
   },
   mediaFill: {
     width: '100%',

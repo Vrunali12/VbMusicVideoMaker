@@ -18,6 +18,8 @@ class MainApplication : Application(), ReactApplication {
           // add(MyReactNativePackage())
           add(VbAudioPackage())
           add(VbVideoPackage())
+          add(VbVideoExporterPackage())
+          add(VbStoragePackage())
         },
     )
   }

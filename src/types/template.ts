@@ -2,12 +2,14 @@ import { ImageSourcePropType } from 'react-native';
 import {
   AspectRatio,
   EffectType,
+  MusicCategory,
   SlotAcceptedType,
   TransitionType,
 } from './project';
 
 export type TemplateCategory =
   | 'All'
+  | 'Favorites'
   | 'Trending'
   | 'Love'
   | 'Birthday'
@@ -16,7 +18,8 @@ export type TemplateCategory =
   | 'Cinematic'
   | 'Travel'
   | 'Festival'
-  | 'Instagram Reels Style';
+  | 'Instagram Reels Style'
+  | 'Aesthetic';
 
 export type TextOverlayStyle =
   | 'boldReel'
@@ -55,6 +58,7 @@ export interface TemplateMusicPreset {
   title: string;
   artist: string;
   mood: string;
+  recommendedCategory: Exclude<MusicCategory, 'All'>;
   bpm: number;
   defaultVolume: number;
   fadeOut: boolean;
@@ -75,8 +79,8 @@ export interface VideoTemplate {
   id: string;
   title: string;
   subtitle: string;
-  category: Exclude<TemplateCategory, 'All'>;
-  tags: ReadonlyArray<Exclude<TemplateCategory, 'All'>>;
+  category: Exclude<TemplateCategory, 'All' | 'Favorites'>;
+  tags: ReadonlyArray<Exclude<TemplateCategory, 'All' | 'Favorites'>>;
   isTrending?: boolean;
   isFeatured?: boolean;
   thumbnail: ImageSourcePropType;

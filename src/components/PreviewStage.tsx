@@ -3,7 +3,6 @@ import {
   Animated,
   Image,
   Keyboard,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -11,235 +10,55 @@ import {
 } from 'react-native';
 import { COLORS } from '../theme/colors';
 import {
-  AspectRatio,
   EditableTextOverlay,
-  EffectType,
   MusicTrack,
   TemplateSlotState,
-  TransitionType,
 } from '../types/project';
-import { TextOverlayStyle, VideoTemplate } from '../types/template';
+import { VideoTemplate } from '../types/template';
 import {
   formatEffectLabel,
   formatTransitionLabel,
 } from '../utils/templateUtils';
+import {
+  ASPECT_RATIO_VALUES,
+  EffectOverlayLayer,
+  getTransitionAnimatedStyle,
+} from './preview/previewVisuals';
+import { InteractiveTextLayerCanvas } from './editor/InteractiveTextLayerCanvas';
 
 interface PreviewStageProps {
   template: VideoTemplate;
   selectedSlotState: TemplateSlotState;
   totalSlots: number;
-  activeOverlay: EditableTextOverlay | null;
+  textOverlays: ReadonlyArray<EditableTextOverlay>;
+  selectedOverlayId: string | null;
+  isTextEditingActive: boolean;
   currentMusic: MusicTrack | null;
   transitionTriggerKey: number;
   onPickSlotMedia: (slotId: string) => void;
-}
-
-const ASPECT_RATIO_VALUES: Record<AspectRatio, number> = {
-  '9:16': 9 / 16,
-  '16:9': 16 / 9,
-  '1:1': 1,
-};
-
-function getOverlayFontStyle(styleType: TextOverlayStyle) {
-  switch (styleType) {
-    case 'cinematicSerif':
-      return {
-        fontFamily: Platform.OS === 'android' ? 'serif' : 'Georgia',
-        fontWeight: '600' as const,
-        letterSpacing: 1.4,
-      };
-    case 'neonGlow':
-      return {
-        fontWeight: '900' as const,
-        letterSpacing: 1.1,
-        textShadowColor: '#00E5FF',
-        textShadowRadius: 10,
-      };
-    case 'minimalTag':
-      return {
-        fontWeight: '700' as const,
-        letterSpacing: 2.0,
-      };
-    case 'festivePop':
-      return {
-        fontWeight: '900' as const,
-        letterSpacing: 0.6,
-        textShadowColor: 'rgba(255, 61, 110, 0.85)',
-        textShadowRadius: 8,
-      };
-    case 'boldReel':
-    default:
-      return {
-        fontWeight: '900' as const,
-        letterSpacing: 0.4,
-      };
-  }
-}
-
-function renderEffectLayers(effect: EffectType) {
-  switch (effect) {
-    case 'cinematic':
-      return (
-        <View pointerEvents="none" style={styles.effectLayer}>
-          <View style={styles.cinematicTint} />
-          <View style={styles.letterboxTop} />
-          <View style={styles.letterboxBottom} />
-        </View>
-      );
-    case 'glow':
-      return <View pointerEvents="none" style={styles.glowOverlay} />;
-    case 'lightLeak':
-      return (
-        <View pointerEvents="none" style={styles.effectLayer}>
-          <View style={styles.lightLeakTopLeft} />
-          <View style={styles.lightLeakBottomRight} />
-        </View>
-      );
-    case 'vintage':
-      return <View pointerEvents="none" style={styles.vintageOverlay} />;
-    case 'flash':
-      return <View pointerEvents="none" style={styles.flashEffectOverlay} />;
-    case 'warm':
-      return <View pointerEvents="none" style={styles.warmOverlay} />;
-    case 'cool':
-      return <View pointerEvents="none" style={styles.coolOverlay} />;
-    case 'bw':
-      return <View pointerEvents="none" style={styles.bwOverlay} />;
-    case 'vibrant':
-      return <View pointerEvents="none" style={styles.vibrantOverlay} />;
-    case 'none':
-    default:
-      return null;
-  }
-}
-
-function getTransitionTransforms(
-  transition: TransitionType,
-  anim: Animated.Value,
-) {
-  switch (transition) {
-    case 'fade':
-      return {
-        opacity: anim.interpolate({
-          inputRange: [0, 1],
-          outputRange: [0.18, 1],
-        }),
-        transform: [],
-      };
-    case 'slideLeft':
-      return {
-        opacity: anim.interpolate({
-          inputRange: [0, 1],
-          outputRange: [0.35, 1],
-        }),
-        transform: [
-          {
-            translateX: anim.interpolate({
-              inputRange: [0, 1],
-              outputRange: [65, 0],
-            }),
-          },
-        ],
-      };
-    case 'slideUp':
-      return {
-        opacity: anim.interpolate({
-          inputRange: [0, 1],
-          outputRange: [0.35, 1],
-        }),
-        transform: [
-          {
-            translateY: anim.interpolate({
-              inputRange: [0, 1],
-              outputRange: [55, 0],
-            }),
-          },
-        ],
-      };
-    case 'zoomIn':
-      return {
-        opacity: 1,
-        transform: [
-          {
-            scale: anim.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0.85, 1.04],
-            }),
-          },
-        ],
-      };
-    case 'zoomOut':
-      return {
-        opacity: 1,
-        transform: [
-          {
-            scale: anim.interpolate({
-              inputRange: [0, 1],
-              outputRange: [1.18, 1.0],
-            }),
-          },
-        ],
-      };
-    case 'smoothMotion':
-      return {
-        opacity: 1,
-        transform: [
-          {
-            scale: anim.interpolate({
-              inputRange: [0, 1],
-              outputRange: [1.0, 1.07],
-            }),
-          },
-          {
-            translateX: anim.interpolate({
-              inputRange: [0, 1],
-              outputRange: [-8, 8],
-            }),
-          },
-        ],
-      };
-    case 'blur':
-      return {
-        opacity: anim.interpolate({
-          inputRange: [0, 1],
-          outputRange: [0.4, 1],
-        }),
-        transform: [
-          {
-            scale: anim.interpolate({
-              inputRange: [0, 1],
-              outputRange: [1.06, 1.0],
-            }),
-          },
-        ],
-      };
-    case 'wipe':
-      return {
-        opacity: 1,
-        transform: [
-          {
-            scaleX: anim.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0.72, 1],
-            }),
-          },
-        ],
-      };
-    case 'flash':
-    case 'none':
-    default:
-      return { opacity: 1, transform: [] };
-  }
+  onSelectOverlay: (id: string) => void;
+  onUpdateOverlay: (
+    id: string,
+    patch: Partial<EditableTextOverlay>,
+  ) => void;
+  onDeleteOverlay: (id: string) => void;
+  onDuplicateOverlay: (id: string) => void;
 }
 
 export function PreviewStage({
   template,
   selectedSlotState,
   totalSlots,
-  activeOverlay,
+  textOverlays,
+  selectedOverlayId,
+  isTextEditingActive,
   currentMusic,
   transitionTriggerKey,
   onPickSlotMedia,
+  onSelectOverlay,
+  onUpdateOverlay,
+  onDeleteOverlay,
+  onDuplicateOverlay,
 }: PreviewStageProps) {
   const { slot, media } = selectedSlotState;
   const [thumbFailed, setThumbFailed] = useState(false);
@@ -289,17 +108,14 @@ export function PreviewStage({
     media.durationSec > 0 &&
     media.durationSec < slot.durationSec;
 
-  const animatedStyle = getTransitionTransforms(slot.transition, transitionAnim);
-
-  const overlayPositionStyle =
-    activeOverlay?.position === 'top'
-      ? styles.textPosTop
-      : activeOverlay?.position === 'center'
-        ? styles.textPosCenter
-        : styles.textPosBottom;
+  const animatedStyle = getTransitionAnimatedStyle(slot.transition, transitionAnim);
 
   return (
-    <Pressable onPress={() => Keyboard.dismiss()} style={styles.stageWrapper}>
+    <View style={styles.stageWrapper}>
+      <Pressable
+        onPress={() => Keyboard.dismiss()}
+        style={StyleSheet.absoluteFill}
+      />
       <View
         style={[
           styles.canvasFrame,
@@ -365,37 +181,17 @@ export function PreviewStage({
           )}
         </Animated.View>
 
-        {renderEffectLayers(slot.effect)}
+        <EffectOverlayLayer effect={slot.effect} />
 
         <Animated.View
           pointerEvents="none"
           style={[styles.flashVeil, { opacity: flashVeilAnim }]}
         />
 
-        {activeOverlay && activeOverlay.text.trim().length > 0 ? (
-          <View
-            pointerEvents="none"
-            style={[styles.textOverlayWrap, overlayPositionStyle]}>
-            <Text
-              style={[
-                styles.liveOverlayText,
-                getOverlayFontStyle(activeOverlay.style),
-                {
-                  color: activeOverlay.color,
-                  fontSize: activeOverlay.fontSize,
-                  textAlign: activeOverlay.alignment,
-                },
-                activeOverlay.style === 'minimalTag' && styles.minimalTagPill,
-              ]}>
-              {activeOverlay.text}
-            </Text>
-          </View>
-        ) : null}
-
-        <View style={styles.topOverlayRow}>
-          <View style={styles.overlayBadge}>
-            <Text style={styles.overlayBadgeText}>
-              EDIT PREVIEW · #{slot.index}/{totalSlots}
+        <View pointerEvents="box-none" style={styles.topOverlayRow}>
+          <View style={styles.overlayBadgeCompact}>
+            <Text style={styles.overlayBadgeText} numberOfLines={1}>
+              EDIT · #{slot.index}/{totalSlots}
             </Text>
           </View>
 
@@ -411,7 +207,7 @@ export function PreviewStage({
           ) : null}
         </View>
 
-        <View style={styles.bottomOverlayStack}>
+        <View pointerEvents="none" style={styles.bottomOverlayStack}>
           {isVideoShort && media ? (
             <View style={styles.warningChip}>
               <Text style={styles.warningChipText}>
@@ -428,8 +224,18 @@ export function PreviewStage({
             </Text>
           </View>
         </View>
+
+        <InteractiveTextLayerCanvas
+          overlays={textOverlays}
+          selectedOverlayId={isTextEditingActive ? selectedOverlayId : null}
+          interactive
+          onSelectOverlay={onSelectOverlay}
+          onUpdateOverlay={onUpdateOverlay}
+          onDeleteOverlay={onDeleteOverlay}
+          onDuplicateOverlay={onDuplicateOverlay}
+        />
       </View>
-    </Pressable>
+    </View>
   );
 }
 
@@ -482,88 +288,6 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 11,
   },
-  effectLayer: {
-    position: 'absolute',
-    inset: 0,
-  },
-  cinematicTint: {
-    position: 'absolute',
-    inset: 0,
-    backgroundColor: 'rgba(14, 165, 233, 0.08)',
-  },
-  letterboxTop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: '8%',
-    backgroundColor: 'rgba(0, 0, 0, 0.88)',
-  },
-  letterboxBottom: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: '8%',
-    backgroundColor: 'rgba(0, 0, 0, 0.88)',
-  },
-  glowOverlay: {
-    position: 'absolute',
-    inset: 0,
-    backgroundColor: 'rgba(253, 224, 71, 0.13)',
-    borderWidth: 6,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
-  },
-  lightLeakTopLeft: {
-    position: 'absolute',
-    top: -30,
-    left: -30,
-    width: '65%',
-    height: '50%',
-    borderRadius: 160,
-    backgroundColor: 'rgba(251, 113, 133, 0.24)',
-  },
-  lightLeakBottomRight: {
-    position: 'absolute',
-    bottom: -30,
-    right: -30,
-    width: '55%',
-    height: '42%',
-    borderRadius: 140,
-    backgroundColor: 'rgba(245, 158, 11, 0.2)',
-  },
-  vintageOverlay: {
-    position: 'absolute',
-    inset: 0,
-    backgroundColor: 'rgba(180, 115, 55, 0.22)',
-    borderWidth: 10,
-    borderColor: 'rgba(28, 16, 8, 0.35)',
-  },
-  flashEffectOverlay: {
-    position: 'absolute',
-    inset: 0,
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
-  },
-  warmOverlay: {
-    position: 'absolute',
-    inset: 0,
-    backgroundColor: 'rgba(249, 115, 22, 0.18)',
-  },
-  coolOverlay: {
-    position: 'absolute',
-    inset: 0,
-    backgroundColor: 'rgba(56, 189, 248, 0.18)',
-  },
-  bwOverlay: {
-    position: 'absolute',
-    inset: 0,
-    backgroundColor: 'rgba(24, 28, 36, 0.44)',
-  },
-  vibrantOverlay: {
-    position: 'absolute',
-    inset: 0,
-    backgroundColor: 'rgba(236, 72, 153, 0.14)',
-  },
   flashVeil: {
     position: 'absolute',
     inset: 0,
@@ -601,16 +325,18 @@ const styles = StyleSheet.create({
     top: 8,
     left: 8,
     right: 8,
+    zIndex: 5,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 6,
   },
   bottomOverlayStack: {
     position: 'absolute',
     bottom: 8,
     left: 8,
     right: 8,
+    zIndex: 4,
     gap: 5,
     alignItems: 'flex-start',
   },
@@ -622,6 +348,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.14)',
     maxWidth: '100%',
+  },
+  overlayBadgeCompact: {
+    flexShrink: 1,
+    backgroundColor: 'rgba(11, 13, 18, 0.78)',
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
   },
   overlayBadgeText: {
     color: COLORS.textPrimary,

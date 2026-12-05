@@ -1,4 +1,5 @@
 import { EditableTextOverlay, TemplateSlotState } from '../types/project';
+import { sortOverlaysByZIndex } from './textLayerLayout';
 
 export interface TimelineSegment {
   slotState: TemplateSlotState;
@@ -20,6 +21,7 @@ export interface ActiveTextOverlayState {
   localProgress: number;
 }
 
+export const AUDIO_FADE_IN_WINDOW_SEC = 1.0;
 export const AUDIO_FADE_OUT_WINDOW_SEC = 1.5;
 
 export function buildTimelineSegments(
@@ -84,9 +86,11 @@ export function getActiveTextOverlaysAtTime(
   currentTimeSec: number,
 ): ActiveTextOverlayState[] {
   const results: ActiveTextOverlayState[] = [];
+  const ordered = sortOverlaysByZIndex(overlays);
 
-  for (const overlay of overlays) {
+  for (const overlay of ordered) {
     if (
+      overlay.visible !== false &&
       overlay.text.trim().length > 0 &&
       currentTimeSec >= overlay.startTimeSec &&
       currentTimeSec <= overlay.endTimeSec
@@ -108,19 +112,32 @@ export function computeEffectiveAudioVolume(
   fadeOut: boolean,
   currentTimeSec: number,
   totalDurationSec: number,
+  fadeIn: boolean = false,
 ): number {
   const clampedBase = Math.min(1, Math.max(0, baseVolume));
-  if (!fadeOut || totalDurationSec <= 0) {
+  if (totalDurationSec <= 0) {
     return clampedBase;
   }
 
-  const remaining = Math.max(0, totalDurationSec - currentTimeSec);
-  if (remaining >= AUDIO_FADE_OUT_WINDOW_SEC) {
-    return clampedBase;
+  let gain = 1;
+
+  if (fadeIn) {
+    const fadeInRatio = Math.min(
+      1,
+      Math.max(0, currentTimeSec / AUDIO_FADE_IN_WINDOW_SEC),
+    );
+    gain *= fadeInRatio;
   }
 
-  const fadeRatio = Math.max(0, remaining / AUDIO_FADE_OUT_WINDOW_SEC);
-  return Number((clampedBase * fadeRatio).toFixed(3));
+  if (fadeOut) {
+    const remaining = Math.max(0, totalDurationSec - currentTimeSec);
+    if (remaining < AUDIO_FADE_OUT_WINDOW_SEC) {
+      const fadeOutRatio = Math.max(0, remaining / AUDIO_FADE_OUT_WINDOW_SEC);
+      gain *= fadeOutRatio;
+    }
+  }
+
+  return Number((clampedBase * gain).toFixed(3));
 }
 
 export function formatPlaybackTime(seconds: number): string {

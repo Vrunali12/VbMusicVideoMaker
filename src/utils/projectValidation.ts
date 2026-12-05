@@ -7,6 +7,7 @@ import {
   TemplateSlotState,
 } from '../types/project';
 import { TextOverlayStyle, VideoTemplate } from '../types/template';
+import { positionPresetToNormalizedY } from './textLayerLayout';
 
 export interface SlotValidationSummary {
   totalSlots: number;
@@ -43,11 +44,16 @@ export function createProjectFromTemplate(
   }));
 
   const textOverlays: EditableTextOverlay[] = template.textOverlays.map(
-    overlay => ({
+    (overlay, index) => ({
       ...overlay,
       text: overlay.defaultText,
       fontSize: getDefaultFontSizeForStyle(overlay.style),
       alignment: 'center',
+      x: 0.5,
+      y: positionPresetToNormalizedY(overlay.position),
+      visible: true,
+      zIndex: index,
+      backgroundColor: null,
     }),
   );
 
@@ -172,4 +178,70 @@ export function getNextEmptySlotId(
   }
 
   return null;
+}
+
+export function hasUnsavedEditorChanges(project: TemplateProject): boolean {
+  if (project.slots.some(item => item.media !== null)) {
+    return true;
+  }
+
+  const defaults = createProjectFromTemplate(project.template);
+
+  for (let i = 0; i < project.slots.length; i += 1) {
+    const current = project.slots[i].slot;
+    const base = defaults.slots[i]?.slot;
+    if (
+      !base ||
+      current.transition !== base.transition ||
+      current.effect !== base.effect ||
+      Math.abs(current.durationSec - base.durationSec) > 0.01
+    ) {
+      return true;
+    }
+  }
+
+  if (project.textOverlays.length !== defaults.textOverlays.length) {
+    return true;
+  }
+
+  for (let i = 0; i < project.textOverlays.length; i += 1) {
+    const current = project.textOverlays[i];
+    const base = defaults.textOverlays[i];
+    if (
+      !base ||
+      current.id !== base.id ||
+      current.text !== base.text ||
+      current.style !== base.style ||
+      current.color !== base.color ||
+      current.fontSize !== base.fontSize ||
+      current.alignment !== base.alignment ||
+      current.position !== base.position ||
+      Math.abs(current.x - base.x) > 0.002 ||
+      Math.abs(current.y - base.y) > 0.002 ||
+      current.visible !== base.visible ||
+      current.zIndex !== base.zIndex ||
+      current.backgroundColor !== base.backgroundColor ||
+      Math.abs(current.startTimeSec - base.startTimeSec) > 0.01 ||
+      Math.abs(current.endTimeSec - base.endTimeSec) > 0.01
+    ) {
+      return true;
+    }
+  }
+
+  const curMusic = project.music;
+  const defMusic = defaults.music;
+  if (!curMusic && !defMusic) {
+    return false;
+  }
+  if (!curMusic || !defMusic) {
+    return true;
+  }
+
+  return (
+    curMusic.id !== defMusic.id ||
+    curMusic.sourceType !== defMusic.sourceType ||
+    Math.abs(curMusic.volume - defMusic.volume) > 0.001 ||
+    Boolean(curMusic.fadeIn) !== Boolean(defMusic.fadeIn) ||
+    curMusic.fadeOut !== defMusic.fadeOut
+  );
 }

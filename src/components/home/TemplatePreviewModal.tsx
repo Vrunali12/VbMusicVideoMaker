@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Image,
@@ -9,97 +9,274 @@ import {
   Text,
   View,
 } from 'react-native';
+import { findSampleMusicById } from '../../data/sampleMusic';
+import { playSampleAudio, stopAudioPreview } from '../../services/audioPreview';
 import { COLORS } from '../../theme/colors';
+import { EditableTextOverlay } from '../../types/project';
 import { VideoTemplate } from '../../types/template';
 import {
   formatEffectLabel,
   formatTransitionLabel,
   getTemplateSummary,
 } from '../../utils/templateUtils';
+import { positionPresetToNormalizedY } from '../../utils/textLayerLayout';
+import { InteractiveTextLayerCanvas } from '../editor/InteractiveTextLayerCanvas';
+import {
+  ASPECT_RATIO_VALUES,
+  EffectOverlayLayer,
+  getTransitionAnimatedStyle,
+} from '../preview/previewVisuals';
 
 interface TemplatePreviewModalProps {
   template: VideoTemplate | null;
+  isFavorite?: boolean;
+  onToggleFavorite?: (templateId: string) => void;
   onClose: () => void;
   onUseTemplate: (template: VideoTemplate) => void;
 }
 
 export function TemplatePreviewModal({
   template,
+  isFavorite = false,
+  onToggleFavorite,
   onClose,
   onUseTemplate,
 }: TemplatePreviewModalProps) {
-  const motionAnim = useRef(new Animated.Value(0)).current;
+  const transitionAnim = useRef(new Animated.Value(1)).current;
+  const [slotCursor, setSlotCursor] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false);
 
+  const summary = useMemo(
+    () => (template ? getTemplateSummary(template) : null),
+    [template],
+  );
+
+  // Genuine timeline-driven slot preview using the template's real slot durations,
+  // transitions, effects, and timed text overlays (no fake static zoom loop).
   useEffect(() => {
+    if (!template || template.slots.length === 0) {
+      setSlotCursor(0);
+      setElapsedSec(0);
+      setIsAudioPlaying(false);
+      stopAudioPreview().catch(() => {});
+      return;
+    }
+
+    setSlotCursor(0);
+    setElapsedSec(0);
+
+    const cumulativeStarts: number[] = [];
+    let running = 0;
+    for (const s of template.slots) {
+      cumulativeStarts.push(running);
+      running += s.durationSec;
+    }
+    const totalDur = Math.max(1, running);
+
+    let tickSec = 0;
+    let lastIdx = -1;
+
+    const triggerSlotAnimation = (idx: number) => {
+      const slot = template.slots[idx];
+      if (!slot || slot.transition === 'none') {
+        transitionAnim.setValue(1);
+        return;
+      }
+      transitionAnim.setValue(0);
+      Animated.timing(transitionAnim, {
+        toValue: 1,
+        duration: 550,
+        useNativeDriver: true,
+      }).start();
+    };
+
+    triggerSlotAnimation(0);
+    lastIdx = 0;
+
+    const interval = setInterval(() => {
+      tickSec = (tickSec + 0.15) % totalDur;
+      setElapsedSec(tickSec);
+
+      let activeIdx = 0;
+      for (let i = 0; i < template.slots.length; i += 1) {
+        if (tickSec >= cumulativeStarts[i]) {
+          activeIdx = i;
+        }
+      }
+      if (activeIdx !== lastIdx) {
+        lastIdx = activeIdx;
+        setSlotCursor(activeIdx);
+        triggerSlotAnimation(activeIdx);
+      }
+    }, 150);
+
+    return () => {
+      clearInterval(interval);
+      stopAudioPreview().catch(() => {});
+      setIsAudioPlaying(false);
+    };
+  }, [template, transitionAnim]);
+
+  const mappedOverlays: EditableTextOverlay[] = useMemo(() => {
+    if (!template) {
+      return [];
+    }
+    return template.textOverlays
+      .map((ov, idx) => ({
+        ...ov,
+        text: ov.defaultText,
+        fontSize: ov.style === 'minimalTag' ? 15 : 22,
+        alignment: 'center' as const,
+        x: 0.5,
+        y: positionPresetToNormalizedY(ov.position),
+        visible: true,
+        zIndex: idx,
+        backgroundColor: null,
+      }))
+      .filter(
+        ov => elapsedSec >= ov.startTimeSec && elapsedSec <= ov.endTimeSec,
+      );
+  }, [elapsedSec, template]);
+
+  const handleToggleSampleAudio = async () => {
     if (!template) {
       return;
     }
-    motionAnim.setValue(0);
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(motionAnim, {
-          toValue: 1,
-          duration: 2400,
-          useNativeDriver: true,
-        }),
-        Animated.timing(motionAnim, {
-          toValue: 0,
-          duration: 2400,
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [motionAnim, template]);
+    if (isAudioPlaying) {
+      await stopAudioPreview().catch(() => {});
+      setIsAudioPlaying(false);
+      return;
+    }
+    const sample = findSampleMusicById(template.defaultMusic.id);
+    if (!sample) {
+      return;
+    }
+    try {
+      await playSampleAudio(
+        sample.rawResourceName,
+        template.defaultMusic.defaultVolume,
+        true,
+      );
+      setIsAudioPlaying(true);
+    } catch {
+      setIsAudioPlaying(false);
+    }
+  };
 
-  if (!template) {
+  const handleClose = () => {
+    stopAudioPreview().catch(() => {});
+    setIsAudioPlaying(false);
+    onClose();
+  };
+
+  const handleUse = () => {
+    if (!template) {
+      return;
+    }
+    stopAudioPreview().catch(() => {});
+    setIsAudioPlaying(false);
+    onUseTemplate(template);
+  };
+
+  if (!template || !summary) {
     return null;
   }
 
-  const summary = getTemplateSummary(template);
-  const scale = motionAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 1.08],
-  });
-  const textOpacity = motionAnim.interpolate({
-    inputRange: [0, 0.25, 0.85, 1],
-    outputRange: [0.55, 1, 1, 0.65],
-  });
+  const activeSlot = template.slots[slotCursor] ?? template.slots[0];
+  const slotAnimatedStyle = getTransitionAnimatedStyle(
+    activeSlot.transition,
+    transitionAnim,
+  );
+  const progressPct =
+    summary.totalDurationSec > 0
+      ? Math.min(100, (elapsedSec / summary.totalDurationSec) * 100)
+      : 0;
 
   return (
     <Modal
       visible
       transparent
       animationType="fade"
-      onRequestClose={onClose}>
+      onRequestClose={handleClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
-          <View style={styles.previewBox}>
-            <Animated.View
-              style={[styles.previewMediaWrap, { transform: [{ scale }] }]}>
-              <Image
-                source={template.thumbnail}
-                style={styles.previewImage}
-                resizeMode="cover"
-              />
-            </Animated.View>
+          <View style={styles.previewStage}>
+            <View
+              style={[
+                styles.previewBox,
+                { aspectRatio: ASPECT_RATIO_VALUES[template.aspectRatio] },
+              ]}>
+              <Animated.View style={[styles.previewMediaWrap, slotAnimatedStyle]}>
+                <Image
+                  source={template.thumbnail}
+                  style={styles.previewImage}
+                  resizeMode="cover"
+                />
+              </Animated.View>
 
-            <View style={styles.previewTopPill}>
-              <Text style={styles.previewTopPillText}>
-                TEMPLATE STYLE PREVIEW · {template.aspectRatio}
-              </Text>
+              <EffectOverlayLayer effect={activeSlot.effect} />
+
+              <InteractiveTextLayerCanvas
+                overlays={mappedOverlays}
+                interactive={false}
+              />
+
+              <View style={styles.previewTopRow}>
+                <View style={styles.previewTopPill}>
+                  <Text style={styles.previewTopPillText}>
+                    RECIPE PREVIEW · #{activeSlot.index}/{template.slots.length}
+                  </Text>
+                </View>
+
+                {onToggleFavorite ? (
+                  <Pressable
+                    onPress={() => onToggleFavorite(template.id)}
+                    style={[
+                      styles.favPill,
+                      isFavorite && styles.favPillActive,
+                    ]}>
+                    <Text
+                      style={[
+                        styles.favPillText,
+                        isFavorite && styles.favPillTextActive,
+                      ]}>
+                      {isFavorite ? '♥ Saved' : '♡ Save'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+
+              <View style={styles.previewBottomBar}>
+                <Text style={styles.previewMetaLine} numberOfLines={1}>
+                  {activeSlot.label} · {formatTransitionLabel(activeSlot.transition)} ·{' '}
+                  {formatEffectLabel(activeSlot.effect)}
+                </Text>
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[styles.progressFill, { width: `${progressPct}%` }]}
+                  />
+                </View>
+              </View>
             </View>
 
-            <Animated.View
-              style={[styles.previewHeadlineWrap, { opacity: textOpacity }]}>
-              <Text style={styles.previewHeadline}>
-                {template.headlineSample}
+            <Pressable
+              onPress={handleToggleSampleAudio}
+              style={({ pressed }) => [
+                styles.audioPreviewBtn,
+                isAudioPlaying && styles.audioPreviewBtnActive,
+                pressed && styles.pressed,
+              ]}>
+              <Text
+                style={[
+                  styles.audioPreviewText,
+                  isAudioPlaying && styles.audioPreviewTextActive,
+                ]}>
+                {isAudioPlaying
+                  ? `⏹ Stop Music (${template.defaultMusic.title})`
+                  : `▶ Listen Music: ${template.defaultMusic.title} (${template.defaultMusic.recommendedCategory})`}
               </Text>
-              <Text style={styles.previewMusicTag}>
-                ♪ {template.defaultMusic.title} · {template.defaultMusic.bpm} BPM
-              </Text>
-            </Animated.View>
+            </Pressable>
           </View>
 
           <ScrollView
@@ -108,23 +285,36 @@ export function TemplatePreviewModal({
             <Text style={styles.title}>{template.title}</Text>
             <Text style={styles.subtitle}>{template.subtitle}</Text>
 
-            <View style={styles.specsRow}>
+            <View style={styles.specsGrid}>
               <View style={styles.specBox}>
                 <Text style={styles.specLabel}>Required Media</Text>
                 <Text style={styles.specValue}>{summary.slotLabel}</Text>
               </View>
               <View style={styles.specBox}>
-                <Text style={styles.specLabel}>Video Length</Text>
+                <Text style={styles.specLabel}>Duration & Ratio</Text>
                 <Text style={styles.specValue}>
-                  {summary.totalDurationSec}s · {template.renderConfig.fps}fps
+                  {summary.totalDurationSec}s · {template.aspectRatio}
                 </Text>
               </View>
             </View>
 
+            <View style={styles.musicRecCard}>
+              <Text style={styles.specLabel}>Recommended Music</Text>
+              <Text style={styles.specValue}>
+                ♪ {template.defaultMusic.title} ·{' '}
+                {template.defaultMusic.recommendedCategory} ({template.defaultMusic.bpm} BPM)
+              </Text>
+            </View>
+
             <Text style={styles.sectionLabel}>TEMPLATE SLOT SEQUENCE</Text>
             <View style={styles.slotsWrap}>
-              {template.slots.map(slot => (
-                <View key={slot.id} style={styles.slotChip}>
+              {template.slots.map((slot, idx) => (
+                <View
+                  key={slot.id}
+                  style={[
+                    styles.slotChip,
+                    idx === slotCursor && styles.slotChipActive,
+                  ]}>
                   <Text style={styles.slotChipIndex}>#{slot.index}</Text>
                   <Text style={styles.slotChipText}>
                     {slot.acceptedType === 'video' ? 'Video' : 'Photo'} ·{' '}
@@ -134,18 +324,20 @@ export function TemplatePreviewModal({
               ))}
             </View>
 
-            <Text style={styles.sectionLabel}>TRANSITIONS &amp; EFFECTS</Text>
+            <Text style={styles.sectionLabel}>TRANSITIONS & EFFECTS</Text>
             <Text style={styles.styleSummary}>
               Transitions:{' '}
               {summary.uniqueTransitions.map(formatTransitionLabel).join(', ')}
               {'\n'}Effects:{' '}
-              {summary.uniqueEffects.map(formatEffectLabel).join(', ')}
+              {summary.uniqueEffects.length > 0
+                ? summary.uniqueEffects.map(formatEffectLabel).join(', ')
+                : 'Clean / Original'}
             </Text>
           </ScrollView>
 
           <View style={styles.buttonRow}>
             <Pressable
-              onPress={onClose}
+              onPress={handleClose}
               style={({ pressed }) => [
                 styles.cancelButton,
                 pressed && styles.pressed,
@@ -154,7 +346,7 @@ export function TemplatePreviewModal({
             </Pressable>
 
             <Pressable
-              onPress={() => onUseTemplate(template)}
+              onPress={handleUse}
               style={({ pressed }) => [
                 styles.useButton,
                 { backgroundColor: template.accentColor },
@@ -172,28 +364,35 @@ export function TemplatePreviewModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(5, 7, 10, 0.82)',
+    backgroundColor: 'rgba(5, 7, 10, 0.84)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 18,
+    padding: 16,
   },
   sheet: {
     width: '100%',
-    maxWidth: 380,
-    maxHeight: '88%',
+    maxWidth: 400,
+    maxHeight: '90%',
     backgroundColor: COLORS.surface,
     borderRadius: 22,
     borderWidth: 1,
     borderColor: COLORS.border,
     padding: 16,
+    gap: 10,
+  },
+  previewStage: {
+    alignItems: 'center',
+    gap: 8,
   },
   previewBox: {
-    height: 176,
+    height: 186,
+    maxWidth: '100%',
     borderRadius: 16,
     overflow: 'hidden',
     position: 'relative',
-    marginBottom: 14,
     backgroundColor: COLORS.black,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
   previewMediaWrap: {
     width: '100%',
@@ -203,12 +402,19 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  previewTopPill: {
+  previewTopRow: {
     position: 'absolute',
-    top: 10,
-    left: 10,
-    backgroundColor: 'rgba(11, 13, 18, 0.78)',
-    paddingHorizontal: 9,
+    top: 8,
+    left: 8,
+    right: 8,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    zIndex: 8,
+  },
+  previewTopPill: {
+    backgroundColor: 'rgba(11, 13, 18, 0.82)',
+    paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 999,
   },
@@ -216,97 +422,149 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontSize: 9,
     fontWeight: '800',
-    letterSpacing: 0.6,
+    letterSpacing: 0.4,
   },
-  previewHeadlineWrap: {
+  favPill: {
+    backgroundColor: 'rgba(11, 13, 18, 0.82)',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  favPillActive: {
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accent,
+  },
+  favPillText: {
+    color: COLORS.textPrimary,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  favPillTextActive: {
+    color: COLORS.accent,
+  },
+  previewBottomBar: {
     position: 'absolute',
-    bottom: 12,
-    left: 12,
-    right: 12,
-    alignItems: 'center',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(11, 13, 18, 0.78)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    gap: 4,
+    zIndex: 8,
   },
-  previewHeadline: {
-    color: COLORS.white,
-    fontSize: 18,
-    fontWeight: '900',
-    textAlign: 'center',
-    textShadowColor: 'rgba(0,0,0,0.9)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 6,
+  previewMetaLine: {
+    color: COLORS.textPrimary,
+    fontSize: 10,
+    fontWeight: '700',
   },
-  previewMusicTag: {
+  progressTrack: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: COLORS.accent,
+  },
+  audioPreviewBtn: {
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  audioPreviewBtnActive: {
+    backgroundColor: COLORS.secondarySoft,
+    borderColor: COLORS.secondaryAccent,
+  },
+  audioPreviewText: {
     color: COLORS.textPrimary,
     fontSize: 11,
     fontWeight: '700',
-    marginTop: 4,
-    backgroundColor: 'rgba(11, 13, 18, 0.72)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    overflow: 'hidden',
+  },
+  audioPreviewTextActive: {
+    color: COLORS.secondaryAccent,
   },
   detailsScroll: {
-    maxHeight: 250,
+    maxHeight: 230,
   },
   title: {
     color: COLORS.textPrimary,
-    fontSize: 19,
+    fontSize: 18,
     fontWeight: '800',
-    marginBottom: 4,
   },
   subtitle: {
     color: COLORS.textSecondary,
     fontSize: 12,
-    lineHeight: 18,
-    marginBottom: 12,
+    lineHeight: 17,
+    marginTop: 2,
+    marginBottom: 10,
   },
-  specsRow: {
+  specsGrid: {
     flexDirection: 'row',
     gap: 8,
-    marginBottom: 12,
+    marginBottom: 8,
   },
   specBox: {
     flex: 1,
     backgroundColor: COLORS.surfaceElevated,
-    borderRadius: 10,
     borderWidth: 1,
     borderColor: COLORS.border,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderRadius: 10,
+    padding: 9,
+  },
+  musicRecCard: {
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    padding: 9,
+    marginBottom: 10,
   },
   specLabel: {
     color: COLORS.textMuted,
     fontSize: 10,
-    marginBottom: 2,
+    fontWeight: '700',
+    textTransform: 'uppercase',
   },
   specValue: {
     color: COLORS.textPrimary,
     fontSize: 12,
     fontWeight: '700',
+    marginTop: 2,
   },
   sectionLabel: {
     color: COLORS.textMuted,
     fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 0.8,
+    letterSpacing: 0.5,
     marginBottom: 6,
   },
   slotsWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-    marginBottom: 12,
+    marginBottom: 10,
   },
   slotChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: 8,
     paddingHorizontal: 8,
-    paddingVertical: 5,
+    paddingVertical: 4,
+  },
+  slotChipActive: {
+    borderColor: COLORS.accent,
+    backgroundColor: COLORS.accentSoft,
   },
   slotChipIndex: {
     color: COLORS.accent,
@@ -320,31 +578,30 @@ const styles = StyleSheet.create({
   },
   styleSummary: {
     color: COLORS.textSecondary,
-    fontSize: 11,
-    lineHeight: 17,
-    marginBottom: 10,
+    fontSize: 12,
+    lineHeight: 18,
   },
   buttonRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 12,
+    paddingTop: 4,
   },
   cancelButton: {
     flex: 1,
     backgroundColor: COLORS.surfaceElevated,
-    borderRadius: 12,
     borderWidth: 1,
     borderColor: COLORS.border,
+    borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
   },
   cancelButtonText: {
-    color: COLORS.textSecondary,
+    color: COLORS.textPrimary,
     fontSize: 13,
     fontWeight: '700',
   },
   useButton: {
-    flex: 1.7,
+    flex: 2,
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
@@ -355,6 +612,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   pressed: {
-    opacity: 0.82,
+    opacity: 0.8,
   },
 });

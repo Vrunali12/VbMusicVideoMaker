@@ -39,6 +39,7 @@ interface ToolDockProps {
   validation: SlotValidationSummary;
   onPickSelectedSlot: () => void;
   onAutoFillPhotos: () => void;
+  onChangeSlotDuration: (deltaSec: number) => void;
   onClearSelectedSlot: () => void;
   onClearAllSlots: () => void;
   currentMusic: MusicTrack | null;
@@ -46,9 +47,11 @@ interface ToolDockProps {
   previewInfo: AudioPreviewPlaybackInfo | null;
   onToggleMusicPreview: (track: SampleMusicTrack) => void;
   onToggleCurrentMusicPreview: () => void;
+  onOpenMusicLibrary: (tab: 'builtin' | 'device') => void;
   onSelectMusicTrack: (track: SampleMusicTrack) => void;
   onPickDeviceAudio: () => void;
   onChangeMusicVolume: (volume: number) => void;
+  onToggleMusicFadeIn: () => void;
   onToggleMusicFadeOut: () => void;
   onRemoveMusic: () => void;
   onResetDefaultMusic: () => void;
@@ -62,12 +65,18 @@ interface ToolDockProps {
   textOverlays: ReadonlyArray<EditableTextOverlay>;
   selectedOverlayId: string | null;
   isKeyboardVisible: boolean;
+  selectedSlotStartSec: number;
+  selectedSlotEndSec: number;
   onSelectOverlay: (id: string) => void;
+  onAddOverlay: () => void;
+  onDuplicateOverlay: (id: string) => void;
+  onDeleteOverlay: (id: string) => void;
+  onBringOverlayForward: (id: string) => void;
   onUpdateOverlay: (
     id: string,
     patch: Partial<EditableTextOverlay>,
   ) => void;
-  onResetOverlay: (id: string) => void;
+  onResetAllOverlays: () => void;
 }
 
 export function ToolDock({
@@ -80,6 +89,7 @@ export function ToolDock({
   validation,
   onPickSelectedSlot,
   onAutoFillPhotos,
+  onChangeSlotDuration,
   onClearSelectedSlot,
   onClearAllSlots,
   currentMusic,
@@ -87,9 +97,11 @@ export function ToolDock({
   previewInfo,
   onToggleMusicPreview,
   onToggleCurrentMusicPreview,
+  onOpenMusicLibrary,
   onSelectMusicTrack,
   onPickDeviceAudio,
   onChangeMusicVolume,
+  onToggleMusicFadeIn,
   onToggleMusicFadeOut,
   onRemoveMusic,
   onResetDefaultMusic,
@@ -103,9 +115,15 @@ export function ToolDock({
   textOverlays,
   selectedOverlayId,
   isKeyboardVisible,
+  selectedSlotStartSec,
+  selectedSlotEndSec,
   onSelectOverlay,
+  onAddOverlay,
+  onDuplicateOverlay,
+  onDeleteOverlay,
+  onBringOverlayForward,
   onUpdateOverlay,
-  onResetOverlay,
+  onResetAllOverlays,
 }: ToolDockProps) {
   const { slot, media } = selectedSlotState;
   const typeLabel =
@@ -173,9 +191,33 @@ export function ToolDock({
 
           <View style={styles.footerInfoRow}>
             <Text style={styles.canvasInfoText}>
-              Canvas: {template.aspectRatio} · {template.renderConfig.width}×
-              {template.renderConfig.height} · {template.renderConfig.fps}fps
+              {template.aspectRatio} · {template.renderConfig.fps}fps
             </Text>
+
+            <View style={styles.slotDurationGroup}>
+              <Text style={styles.canvasInfoText}>Duration</Text>
+              <Pressable
+                onPress={() => onChangeSlotDuration(-0.5)}
+                disabled={slot.durationSec <= 0.6}
+                style={({ pressed }) => [
+                  styles.durationBtn,
+                  slot.durationSec <= 0.6 && styles.durationBtnDisabled,
+                  pressed && styles.pressed,
+                ]}>
+                <Text style={styles.durationBtnText}>−0.5s</Text>
+              </Pressable>
+              <Text style={styles.durationValue}>{slot.durationSec}s</Text>
+              <Pressable
+                onPress={() => onChangeSlotDuration(0.5)}
+                disabled={slot.durationSec >= 10}
+                style={({ pressed }) => [
+                  styles.durationBtn,
+                  slot.durationSec >= 10 && styles.durationBtnDisabled,
+                  pressed && styles.pressed,
+                ]}>
+                <Text style={styles.durationBtnText}>+0.5s</Text>
+              </Pressable>
+            </View>
 
             {validation.filledCount > 0 ? (
               <Pressable
@@ -197,11 +239,13 @@ export function ToolDock({
           currentMusic={currentMusic}
           previewingTrackId={previewingTrackId}
           previewInfo={previewInfo}
+          onOpenLibrary={onOpenMusicLibrary}
           onTogglePreview={onToggleMusicPreview}
           onToggleCurrentMusicPreview={onToggleCurrentMusicPreview}
           onSelectTrack={onSelectMusicTrack}
           onPickDeviceAudio={onPickDeviceAudio}
           onChangeVolume={onChangeMusicVolume}
+          onToggleFadeIn={onToggleMusicFadeIn}
           onToggleFadeOut={onToggleMusicFadeOut}
           onRemoveMusic={onRemoveMusic}
           onResetDefaultMusic={onResetDefaultMusic}
@@ -235,9 +279,16 @@ export function ToolDock({
           selectedOverlayId={selectedOverlayId}
           allowTextEdit={template.renderConfig.allowTextEdit}
           isKeyboardVisible={isKeyboardVisible}
+          totalDurationSec={validation.totalDurationSec}
+          selectedSlotStartSec={selectedSlotStartSec}
+          selectedSlotEndSec={selectedSlotEndSec}
           onSelectOverlay={onSelectOverlay}
+          onAddOverlay={onAddOverlay}
+          onDuplicateOverlay={onDuplicateOverlay}
+          onDeleteOverlay={onDeleteOverlay}
+          onBringOverlayForward={onBringOverlayForward}
           onUpdateOverlay={onUpdateOverlay}
-          onResetOverlay={onResetOverlay}
+          onResetAllOverlays={onResetAllOverlays}
         />
       ) : null}
 
@@ -348,11 +399,40 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
   },
   canvasInfoText: {
     color: COLORS.textMuted,
     fontSize: 11,
     fontWeight: '600',
+  },
+  slotDurationGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  durationBtn: {
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+  },
+  durationBtnDisabled: {
+    opacity: 0.4,
+  },
+  durationBtnText: {
+    color: COLORS.textPrimary,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  durationValue: {
+    color: COLORS.textPrimary,
+    fontSize: 11,
+    fontWeight: '800',
+    minWidth: 28,
+    textAlign: 'center',
   },
   clearLink: {
     paddingHorizontal: 8,

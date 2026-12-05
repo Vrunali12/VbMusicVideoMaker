@@ -27,6 +27,7 @@ class VbVideoPlayerView(context: Context) : FrameLayout(context) {
   private var isPaused: Boolean = true
   private var targetVolume: Float = 0f
   private var pendingSeekMs: Int = 0
+  private var hasPendingSeek: Boolean = false
   private var lastSeekRequestId: Int = -1
   private var videoWidth: Int = 0
   private var videoHeight: Int = 0
@@ -72,6 +73,9 @@ class VbVideoPlayerView(context: Context) : FrameLayout(context) {
           when (playbackState) {
             Player.STATE_BUFFERING -> dispatchBuffering(true)
             Player.STATE_READY -> {
+              if (hasPendingSeek) {
+                executeSeekOnPlayer(this@apply)
+              }
               dispatchBuffering(false)
               dispatchLoad(duration.coerceAtLeast(0L), videoWidth, videoHeight)
             }
@@ -141,15 +145,22 @@ class VbVideoPlayerView(context: Context) : FrameLayout(context) {
       return
     }
     lastSeekRequestId = requestId
-    exoPlayer?.let { player ->
-      val dur = player.duration
-      val safePos = if (dur > 0) {
-        pendingSeekMs.toLong() % dur
-      } else {
-        pendingSeekMs.toLong().coerceAtLeast(0L)
-      }
-      player.seekTo(safePos)
+    hasPendingSeek = true
+    val player = exoPlayer ?: return
+    if (player.playbackState == Player.STATE_READY) {
+      executeSeekOnPlayer(player)
     }
+  }
+
+  private fun executeSeekOnPlayer(player: ExoPlayer) {
+    hasPendingSeek = false
+    val dur = player.duration
+    val safePos = if (dur > 0) {
+      pendingSeekMs.toLong() % dur
+    } else {
+      pendingSeekMs.toLong().coerceAtLeast(0L)
+    }
+    player.seekTo(safePos)
   }
 
   fun pauseForLifecycle() {

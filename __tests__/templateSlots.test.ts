@@ -2,6 +2,7 @@ import { SAMPLE_TEMPLATES } from '../src/data/templates';
 import { validatePickedAsset } from '../src/services/mediaPicker';
 import {
   createProjectFromTemplate,
+  hasUnsavedEditorChanges,
   validateTemplateSlots,
 } from '../src/utils/projectValidation';
 
@@ -130,5 +131,50 @@ describe('Template slots & media validation', () => {
     expect(velvetProject.textOverlays[0].text).toBe('Every Moment With You');
     expect(velvetProject.textOverlays[0].style).toBe('cinematicSerif');
     expect(velvetProject.slots[0].slot.effect).toBe('warm');
+  });
+
+  it('detects unsaved media, text, transition, effect, and music changes safely', () => {
+    const velvet = SAMPLE_TEMPLATES.find(t => t.id === 'tpl_romantic_story')!;
+    const baseProject = createProjectFromTemplate(velvet);
+    expect(hasUnsavedEditorChanges(baseProject)).toBe(false);
+
+    const withMedia = {
+      ...baseProject,
+      slots: baseProject.slots.map((item, idx) =>
+        idx === 0
+          ? {
+              ...item,
+              media: {
+                id: 'm1',
+                uri: 'file:///photo.jpg',
+                fileName: 'photo.jpg',
+                kind: 'photo' as const,
+              },
+            }
+          : item,
+      ),
+    };
+    expect(hasUnsavedEditorChanges(withMedia)).toBe(true);
+
+    const withTransition = {
+      ...baseProject,
+      slots: baseProject.slots.map((item, idx) =>
+        idx === 0
+          ? { ...item, slot: { ...item.slot, transition: 'zoomIn' as const } }
+          : item,
+      ),
+    };
+    expect(hasUnsavedEditorChanges(withTransition)).toBe(true);
+
+    const withEditedText = {
+      ...baseProject,
+      textOverlays: baseProject.textOverlays.map((ov, idx) =>
+        idx === 0 ? { ...ov, text: 'Happy Anniversary' } : ov,
+      ),
+    };
+    expect(hasUnsavedEditorChanges(withEditedText)).toBe(true);
+
+    const withRemovedMusic = { ...baseProject, music: null };
+    expect(hasUnsavedEditorChanges(withRemovedMusic)).toBe(true);
   });
 });

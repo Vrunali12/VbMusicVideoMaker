@@ -1,6 +1,8 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { COLORS } from '../../theme/colors';
+
+const VB_APP_ICON = require('../../assets/templates/vb_app_icon.png');
 
 interface HomeHeaderProps {
   templateCount: number;
@@ -10,9 +12,11 @@ export function HomeHeader({ templateCount }: HomeHeaderProps) {
   return (
     <View style={styles.container}>
       <View style={styles.brandRow}>
-        <View style={styles.iconBadge}>
-          <Text style={styles.iconText}>▶</Text>
-        </View>
+        <Image
+          source={VB_APP_ICON}
+          style={styles.appIcon}
+          resizeMode="contain"
+        />
         <View style={styles.titleBlock}>
           <Text style={styles.appName} numberOfLines={1}>
             VB Music Video Maker
@@ -48,19 +52,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
-  iconBadge: {
-    width: 36,
-    height: 36,
+  appIcon: {
+    width: 40,
+    height: 40,
     borderRadius: 10,
-    backgroundColor: COLORS.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconText: {
-    color: COLORS.white,
-    fontSize: 14,
-    fontWeight: '800',
-    marginLeft: 2,
   },
   titleBlock: {
     flex: 1,

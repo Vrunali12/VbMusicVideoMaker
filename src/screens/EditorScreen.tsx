@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  BackHandler,
   Keyboard,
   KeyboardEvent,
   LayoutChangeEvent,
@@ -10,6 +11,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
+import {
+  MusicLibraryModal,
+  MusicLibrarySourceTab,
+} from '../components/editor/MusicLibraryModal';
+import { ExportModal } from '../components/export/ExportModal';
 import { CompleteVideoPreviewModal } from '../components/preview/CompleteVideoPreviewModal';
 import { PreviewStage } from '../components/PreviewStage';
 import { SlotTimelineStrip } from '../components/SlotTimelineStrip';
@@ -34,14 +40,23 @@ import {
   EditableTextOverlay,
   EditorTab,
   EffectType,
+  MusicTrack,
   TemplateProject,
   TransitionType,
 } from '../types/project';
 import { VideoTemplate } from '../types/template';
 import {
   createProjectFromTemplate,
+  hasUnsavedEditorChanges,
   validateTemplateSlots,
 } from '../utils/projectValidation';
+import {
+  createNewTextOverlay,
+  duplicateTextOverlay,
+  MAX_TEXT_LAYERS,
+  sortOverlaysByZIndex,
+} from '../utils/textLayerLayout';
+import { buildTimelineSegments } from '../utils/timelineEngine';
 
 interface EditorScreenProps {
   template: VideoTemplate;
@@ -61,10 +76,16 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
     useState<AudioPreviewPlaybackInfo | null>(null);
   const [transitionTriggerKey, setTransitionTriggerKey] = useState(0);
   const [isCompletePreviewOpen, setIsCompletePreviewOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isMusicLibraryOpen, setIsMusicLibraryOpen] = useState(false);
+  const [musicLibraryTab, setMusicLibraryTab] =
+    useState<MusicLibrarySourceTab>('builtin');
+  const [customMusicTracks, setCustomMusicTracks] = useState<MusicTrack[]>([]);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const [keyboardAvoidPadding, setKeyboardAvoidPadding] = useState(0);
   const baselineHeightRef = useRef(0);
   const currentHeightRef = useRef(0);
+  const isLeaveDialogVisibleRef = useRef(false);
 
   useEffect(() => {
     const unsubscribe = subscribeAudioPreviewEnded(() => {
@@ -76,6 +97,19 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
       stopAudioPreview().catch(() => {});
     };
   }, []);
+
+  useEffect(() => {
+    if (
+      activeTab !== 'music' &&
+      !isMusicLibraryOpen &&
+      !isCompletePreviewOpen &&
+      previewingTrackId
+    ) {
+      stopAudioPreview().catch(() => {});
+      setPreviewingTrackId(null);
+      setPreviewInfo(null);
+    }
+  }, [activeTab, isCompletePreviewOpen, isMusicLibraryOpen, previewingTrackId]);
 
   useEffect(() => {
     const showEvent =
@@ -138,22 +172,95 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
     [project.template.slots, selectedSlotState.slot],
   );
 
-  const activeOverlay = useMemo(() => {
+  const selectedSlotTiming = useMemo(() => {
+    const { segments } = buildTimelineSegments(project.slots);
+    const match = segments.find(
+      seg => seg.slotState.slot.id === selectedSlotState.slot.id,
+    );
+    return {
+      startSec: match?.startSec ?? 0,
+      endSec: match?.endSec ?? selectedSlotState.slot.durationSec,
+    };
+  }, [project.slots, selectedSlotState.slot.durationSec, selectedSlotState.slot.id]);
+
+  const activeOverlayId = useMemo(() => {
     if (project.textOverlays.length === 0) {
       return null;
     }
-    return (
-      project.textOverlays.find(o => o.id === project.selectedOverlayId) ??
-      project.textOverlays[0]
+    const found = project.textOverlays.find(
+      o => o.id === project.selectedOverlayId,
     );
+    return found?.id ?? project.textOverlays[0].id;
   }, [project.selectedOverlayId, project.textOverlays]);
 
-  const handleBackPress = useCallback(() => {
+  const hasUnsavedChanges = useMemo(
+    () => hasUnsavedEditorChanges(project),
+    [project],
+  );
+
+  const confirmAndLeave = useCallback(() => {
+    isLeaveDialogVisibleRef.current = false;
+    Keyboard.dismiss();
     stopAudioPreview().catch(() => {});
     setPreviewingTrackId(null);
     setPreviewInfo(null);
     onBackToHome();
   }, [onBackToHome]);
+
+  const handleBackPress = useCallback(() => {
+    if (!hasUnsavedChanges) {
+      confirmAndLeave();
+      return;
+    }
+
+    if (isLeaveDialogVisibleRef.current) {
+      return;
+    }
+
+    isLeaveDialogVisibleRef.current = true;
+    Keyboard.dismiss();
+
+    Alert.alert(
+      'Discard Unsaved Changes?',
+      'You have unsaved media or template customizations. Going back will discard your current edits.',
+      [
+        {
+          text: 'Keep Editing',
+          style: 'cancel',
+          onPress: () => {
+            isLeaveDialogVisibleRef.current = false;
+          },
+        },
+        {
+          text: 'Discard & Exit',
+          style: 'destructive',
+          onPress: confirmAndLeave,
+        },
+      ],
+      {
+        cancelable: true,
+        onDismiss: () => {
+          isLeaveDialogVisibleRef.current = false;
+        },
+      },
+    );
+  }, [confirmAndLeave, hasUnsavedChanges]);
+
+  useEffect(() => {
+    if (isCompletePreviewOpen) {
+      return;
+    }
+
+    const subscription = BackHandler.addEventListener(
+      'hardwareBackPress',
+      () => {
+        handleBackPress();
+        return true;
+      },
+    );
+
+    return () => subscription.remove();
+  }, [handleBackPress, isCompletePreviewOpen]);
 
   const handleSelectSlot = useCallback((slotId: string) => {
     setProject(prev => ({ ...prev, selectedSlotId: slotId }));
@@ -253,6 +360,21 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
     }));
   }, []);
 
+  const handleChangeSlotDuration = useCallback((deltaSec: number) => {
+    setProject(prev => ({
+      ...prev,
+      slots: prev.slots.map(item => {
+        if (item.slot.id !== prev.selectedSlotId) {
+          return item;
+        }
+        const nextDur = Number(
+          Math.min(10, Math.max(0.6, item.slot.durationSec + deltaSec)).toFixed(1),
+        );
+        return { ...item, slot: { ...item.slot, durationSec: nextDur } };
+      }),
+    }));
+  }, []);
+
   const handleClearAllSlots = useCallback(() => {
     Alert.alert(
       'Clear Template Media',
@@ -309,6 +431,7 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
         track,
         prev.music?.volume ?? prev.template.defaultMusic.defaultVolume,
         prev.music?.fadeOut ?? prev.template.defaultMusic.fadeOut,
+        prev.music?.fadeIn ?? false,
       ),
     }));
   }, []);
@@ -326,6 +449,14 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
     },
     [previewingTrackId],
   );
+
+  const handleToggleMusicFadeIn = useCallback(() => {
+    setProject(prev =>
+      prev.music
+        ? { ...prev, music: { ...prev.music, fadeIn: !prev.music.fadeIn } }
+        : prev,
+    );
+  }, []);
 
   const handleToggleMusicFadeOut = useCallback(() => {
     setProject(prev =>
@@ -349,6 +480,18 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
     }));
   }, []);
 
+  const handleOpenMusicLibrary = useCallback((tab: MusicLibrarySourceTab) => {
+    setMusicLibraryTab(tab);
+    setIsMusicLibraryOpen(true);
+  }, []);
+
+  const handleCloseMusicLibrary = useCallback(() => {
+    stopAudioPreview().catch(() => {});
+    setPreviewingTrackId(null);
+    setPreviewInfo(null);
+    setIsMusicLibraryOpen(false);
+  }, []);
+
   const handlePickDeviceAudio = useCallback(async () => {
     const defaultVol =
       project.music?.volume ?? project.template.defaultMusic.defaultVolume;
@@ -366,16 +509,82 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
       return;
     }
 
+    const pickedTrack: MusicTrack = {
+      ...result.track,
+      fadeIn: project.music?.fadeIn ?? false,
+    };
+
     await stopAudioPreview().catch(() => {});
     setPreviewingTrackId(null);
     setPreviewInfo(null);
-    setProject(prev => ({ ...prev, music: result.track }));
+    setCustomMusicTracks(prev => [pickedTrack, ...prev]);
+
+    if (!isMusicLibraryOpen) {
+      // Stage in My Music and open Music Library so user can preview before applying
+      setMusicLibraryTab('device');
+      setIsMusicLibraryOpen(true);
+    }
   }, [
+    isMusicLibraryOpen,
+    project.music?.fadeIn,
     project.music?.fadeOut,
     project.music?.volume,
     project.template.defaultMusic.defaultVolume,
     project.template.defaultMusic.fadeOut,
   ]);
+
+  const handleApplyCustomTrack = useCallback((track: MusicTrack) => {
+    setProject(prev => ({
+      ...prev,
+      music: {
+        ...track,
+        volume: prev.music?.volume ?? track.volume,
+        fadeIn: prev.music?.fadeIn ?? Boolean(track.fadeIn),
+        fadeOut: prev.music?.fadeOut ?? track.fadeOut,
+      },
+    }));
+  }, []);
+
+  const handleRemoveCustomTrack = useCallback((trackId: string) => {
+    setCustomMusicTracks(prev => prev.filter(item => item.id !== trackId));
+    setProject(prev =>
+      prev.music?.id === trackId ? { ...prev, music: null } : prev,
+    );
+    if (previewingTrackId === trackId) {
+      stopAudioPreview().catch(() => {});
+      setPreviewingTrackId(null);
+      setPreviewInfo(null);
+    }
+  }, [previewingTrackId]);
+
+  const handleToggleCustomPreview = useCallback(
+    async (track: MusicTrack) => {
+      if (previewingTrackId === track.id) {
+        await stopAudioPreview().catch(() => {});
+        setPreviewingTrackId(null);
+        setPreviewInfo(null);
+        return;
+      }
+      try {
+        const vol =
+          project.music?.volume ?? project.template.defaultMusic.defaultVolume;
+        const info = await playAudioTrack(track, 0, vol);
+        setPreviewingTrackId(track.id);
+        setPreviewInfo(info);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to preview audio file.';
+        Alert.alert('Audio Preview Error', message);
+        setPreviewingTrackId(null);
+        setPreviewInfo(null);
+      }
+    },
+    [
+      previewingTrackId,
+      project.music?.volume,
+      project.template.defaultMusic.defaultVolume,
+    ],
+  );
 
   const handleToggleCurrentMusicPreview = useCallback(async () => {
     const current = project.music;
@@ -477,6 +686,81 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
     setProject(prev => ({ ...prev, selectedOverlayId: id }));
   }, []);
 
+  const handleSelectOverlayFromCanvas = useCallback((id: string) => {
+    setProject(prev => ({ ...prev, selectedOverlayId: id }));
+    setActiveTab('text');
+  }, []);
+
+  const handleAddOverlay = useCallback(() => {
+    setProject(prev => {
+      if (prev.textOverlays.length >= MAX_TEXT_LAYERS) {
+        return prev;
+      }
+      const created = createNewTextOverlay(
+        prev.textOverlays,
+        validation.totalDurationSec,
+        selectedSlotTiming.startSec,
+      );
+      return {
+        ...prev,
+        textOverlays: [...prev.textOverlays, created],
+        selectedOverlayId: created.id,
+      };
+    });
+  }, [selectedSlotTiming.startSec, validation.totalDurationSec]);
+
+  const handleDuplicateOverlay = useCallback((id: string) => {
+    setProject(prev => {
+      if (prev.textOverlays.length >= MAX_TEXT_LAYERS) {
+        return prev;
+      }
+      const source = prev.textOverlays.find(item => item.id === id);
+      if (!source) {
+        return prev;
+      }
+      const copy = duplicateTextOverlay(source, prev.textOverlays);
+      return {
+        ...prev,
+        textOverlays: [...prev.textOverlays, copy],
+        selectedOverlayId: copy.id,
+      };
+    });
+  }, []);
+
+  const handleDeleteOverlay = useCallback((id: string) => {
+    setProject(prev => {
+      const remaining = prev.textOverlays.filter(item => item.id !== id);
+      const nextSelected =
+        prev.selectedOverlayId === id
+          ? remaining[0]?.id ?? null
+          : prev.selectedOverlayId;
+      return {
+        ...prev,
+        textOverlays: remaining,
+        selectedOverlayId: nextSelected,
+      };
+    });
+  }, []);
+
+  const handleBringOverlayForward = useCallback((id: string) => {
+    setProject(prev => {
+      const ordered = sortOverlaysByZIndex(prev.textOverlays);
+      const target = ordered.find(item => item.id === id);
+      if (!target) {
+        return prev;
+      }
+      const without = ordered.filter(item => item.id !== id);
+      const reordered = [...without, target].map((item, idx) => ({
+        ...item,
+        zIndex: idx,
+      }));
+      return {
+        ...prev,
+        textOverlays: reordered,
+      };
+    });
+  }, []);
+
   const handleUpdateOverlay = useCallback(
     (id: string, patch: Partial<EditableTextOverlay>) => {
       setProject(prev => ({
@@ -489,18 +773,13 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
     [],
   );
 
-  const handleResetOverlay = useCallback((id: string) => {
+  const handleResetAllOverlays = useCallback(() => {
     setProject(prev => {
       const defaults = createProjectFromTemplate(prev.template).textOverlays;
-      const defaultItem = defaults.find(d => d.id === id);
-      if (!defaultItem) {
-        return prev;
-      }
       return {
         ...prev,
-        textOverlays: prev.textOverlays.map(item =>
-          item.id === id ? defaultItem : item,
-        ),
+        textOverlays: defaults,
+        selectedOverlayId: defaults[0]?.id ?? null,
       };
     });
   }, []);
@@ -538,10 +817,11 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
       return;
     }
 
-    Alert.alert(
-      'MP4 Export Coming in Milestone 5',
-      'Your complete video preview is ready! Real on-device MP4 rendering with Jetpack Media3 Transformer, gallery saving, and sharing will be implemented in Milestone 5.',
-    );
+    stopAudioPreview().catch(() => {});
+    setPreviewingTrackId(null);
+    setPreviewInfo(null);
+    Keyboard.dismiss();
+    setIsExportModalOpen(true);
   }, [validation]);
 
   return (
@@ -566,10 +846,16 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
         template={project.template}
         selectedSlotState={selectedSlotState}
         totalSlots={project.slots.length}
-        activeOverlay={activeOverlay}
+        textOverlays={project.textOverlays}
+        selectedOverlayId={activeOverlayId}
+        isTextEditingActive={activeTab === 'text'}
         currentMusic={project.music}
         transitionTriggerKey={transitionTriggerKey}
         onPickSlotMedia={handlePickSlotMedia}
+        onSelectOverlay={handleSelectOverlayFromCanvas}
+        onUpdateOverlay={handleUpdateOverlay}
+        onDeleteOverlay={handleDeleteOverlay}
+        onDuplicateOverlay={handleDuplicateOverlay}
       />
 
       {!(isKeyboardVisible && activeTab === 'text') ? (
@@ -593,6 +879,7 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
         validation={validation}
         onPickSelectedSlot={() => handlePickSlotMedia(selectedSlotState.slot.id)}
         onAutoFillPhotos={handleAutoFillPhotos}
+        onChangeSlotDuration={handleChangeSlotDuration}
         onClearSelectedSlot={() =>
           handleClearSlotMedia(selectedSlotState.slot.id)
         }
@@ -602,9 +889,11 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
         previewInfo={previewInfo}
         onToggleMusicPreview={handleToggleMusicPreview}
         onToggleCurrentMusicPreview={handleToggleCurrentMusicPreview}
+        onOpenMusicLibrary={handleOpenMusicLibrary}
         onSelectMusicTrack={handleSelectMusicTrack}
         onPickDeviceAudio={handlePickDeviceAudio}
         onChangeMusicVolume={handleChangeMusicVolume}
+        onToggleMusicFadeIn={handleToggleMusicFadeIn}
         onToggleMusicFadeOut={handleToggleMusicFadeOut}
         onRemoveMusic={handleRemoveMusic}
         onResetDefaultMusic={handleResetDefaultMusic}
@@ -616,17 +905,48 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
         onApplyEffectToAll={handleApplyEffectToAll}
         onResetSlotEffect={handleResetSlotEffect}
         textOverlays={project.textOverlays}
-        selectedOverlayId={project.selectedOverlayId}
+        selectedOverlayId={activeOverlayId}
         isKeyboardVisible={isKeyboardVisible}
+        selectedSlotStartSec={selectedSlotTiming.startSec}
+        selectedSlotEndSec={selectedSlotTiming.endSec}
         onSelectOverlay={handleSelectOverlay}
+        onAddOverlay={handleAddOverlay}
+        onDuplicateOverlay={handleDuplicateOverlay}
+        onDeleteOverlay={handleDeleteOverlay}
+        onBringOverlayForward={handleBringOverlayForward}
         onUpdateOverlay={handleUpdateOverlay}
-        onResetOverlay={handleResetOverlay}
+        onResetAllOverlays={handleResetAllOverlays}
+      />
+
+      <MusicLibraryModal
+        visible={isMusicLibraryOpen}
+        initialTab={musicLibraryTab}
+        defaultPreset={project.template.defaultMusic}
+        currentMusic={project.music}
+        customTracks={customMusicTracks}
+        previewingTrackId={previewingTrackId}
+        previewInfo={previewInfo}
+        onClose={handleCloseMusicLibrary}
+        onToggleSamplePreview={handleToggleMusicPreview}
+        onSelectSampleTrack={handleSelectMusicTrack}
+        onPickDeviceFile={handlePickDeviceAudio}
+        onToggleCustomPreview={handleToggleCustomPreview}
+        onApplyCustomTrack={handleApplyCustomTrack}
+        onRemoveCustomTrack={handleRemoveCustomTrack}
+        onRemoveAppliedMusic={handleRemoveMusic}
       />
 
       <CompleteVideoPreviewModal
         visible={isCompletePreviewOpen}
         project={project}
         onClose={() => setIsCompletePreviewOpen(false)}
+      />
+
+      <ExportModal
+        visible={isExportModalOpen}
+        project={project}
+        validation={validation}
+        onClose={() => setIsExportModalOpen(false)}
       />
     </View>
   );

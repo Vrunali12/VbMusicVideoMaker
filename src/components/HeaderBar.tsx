@@ -11,6 +11,15 @@ interface HeaderBarProps {
   onPressExport: () => void;
 }
 
+function BackArrowIcon() {
+  return (
+    <View style={styles.arrowBox}>
+      <View style={styles.arrowStem} />
+      <View style={styles.arrowChevron} />
+    </View>
+  );
+}
+
 export function HeaderBar({
   templateTitle,
   validation,
@@ -23,12 +32,18 @@ export function HeaderBar({
       <View style={styles.brandGroup}>
         <Pressable
           onPress={onBack}
-          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Back to templates"
+          android_ripple={{
+            color: COLORS.accentSoft,
+            borderless: true,
+            radius: 22,
+          }}
           style={({ pressed }) => [
             styles.backButton,
-            pressed && styles.buttonPressed,
+            pressed && styles.backButtonPressed,
           ]}>
-          <Text style={styles.backButtonText}>←</Text>
+          <BackArrowIcon />
         </Pressable>
 
         <View style={styles.titleBlock}>
@@ -67,9 +82,16 @@ export function HeaderBar({
           onPress={onPressExport}
           style={({ pressed }) => [
             styles.exportButton,
+            validation.isComplete && styles.exportButtonReady,
             pressed && styles.buttonPressed,
           ]}>
-          <Text style={styles.exportText}>MP4</Text>
+          <Text
+            style={[
+              styles.exportText,
+              validation.isComplete && styles.exportTextReady,
+            ]}>
+            MP4
+          </Text>
         </Pressable>
       </View>
     </View>
@@ -82,7 +104,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 14,
-    paddingVertical: 11,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
     backgroundColor: COLORS.surface,
@@ -91,26 +113,54 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
+    gap: 10,
     marginRight: 8,
   },
   backButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: COLORS.surfaceElevated,
     borderWidth: 1,
     borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  backButtonText: {
-    color: COLORS.textPrimary,
-    fontSize: 16,
-    fontWeight: '700',
+  backButtonPressed: {
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accent,
+  },
+  arrowBox: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  arrowStem: {
+    position: 'absolute',
+    left: 3.5,
+    top: 8.9,
+    width: 13.5,
+    height: 2.2,
+    borderRadius: 1.1,
+    backgroundColor: COLORS.white,
+  },
+  arrowChevron: {
+    position: 'absolute',
+    left: 4.5,
+    top: 5.5,
+    width: 9,
+    height: 9,
+    borderLeftWidth: 2.2,
+    borderBottomWidth: 2.2,
+    borderColor: COLORS.white,
+    borderBottomLeftRadius: 1.5,
+    transform: [{ rotate: '45deg' }],
   },
   titleBlock: {
     flex: 1,
+    justifyContent: 'center',
   },
   title: {
     color: COLORS.textPrimary,
@@ -159,6 +209,10 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 999,
   },
+  exportButtonReady: {
+    backgroundColor: COLORS.success,
+    borderColor: COLORS.success,
+  },
   buttonPressed: {
     opacity: 0.78,
   },
@@ -166,5 +220,9 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     fontSize: 11,
     fontWeight: '700',
+  },
+  exportTextReady: {
+    color: '#071B0E',
+    fontWeight: '800',
   },
 });

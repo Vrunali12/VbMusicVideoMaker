@@ -100,6 +100,18 @@ export const TEXT_POSITION_OPTIONS: ReadonlyArray<{
   { key: 'bottom', label: 'Bottom' },
 ];
 
+export const TEXT_BACKGROUND_OPTIONS: ReadonlyArray<{
+  key: string | null;
+  label: string;
+}> = [
+  { key: null, label: 'Auto' },
+  { key: 'none', label: 'None' },
+  { key: 'rgba(12, 14, 24, 0.72)', label: 'Dark' },
+  { key: 'rgba(255, 45, 133, 0.78)', label: 'Pink' },
+  { key: 'rgba(14, 165, 233, 0.76)', label: 'Blue' },
+  { key: 'rgba(255, 255, 255, 0.86)', label: 'White' },
+];
+
 export const ASPECT_RATIO_OPTIONS: ReadonlyArray<{
   key: AspectRatio;
   label: string;

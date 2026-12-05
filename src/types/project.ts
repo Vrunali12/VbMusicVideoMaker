@@ -68,13 +68,31 @@ export interface EditableTextOverlay extends TemplateTextOverlay {
   alignment: TextAlignment;
   style: TextOverlayStyle;
   position: TextPosition;
+  /** Normalized center X coordinate (0..1 left-to-right of video canvas). */
+  x: number;
+  /** Normalized center Y coordinate (0..1 top-to-bottom of video canvas). */
+  y: number;
+  /** Explicit layer visibility toggle (defaults to true). */
+  visible: boolean;
+  /** Render stacking order (higher renders above lower). */
+  zIndex: number;
+  /** Optional custom pill background hex/rgba override ('none' or hex). */
+  backgroundColor?: string | null;
 }
+
+export type MusicCategory =
+  | 'All'
+  | 'Romantic'
+  | 'Birthday'
+  | 'Trending'
+  | 'Cinematic';
 
 export interface MusicTrack {
   id: string;
   title: string;
   artist?: string;
   mood?: string;
+  category?: Exclude<MusicCategory, 'All'>;
   bpm?: number;
   uri: string;
   rawResourceName?: string;
@@ -82,6 +100,7 @@ export interface MusicTrack {
   durationSec: number;
   startOffsetSec: number;
   volume: number;
+  fadeIn?: boolean;
   fadeOut: boolean;
 }
 

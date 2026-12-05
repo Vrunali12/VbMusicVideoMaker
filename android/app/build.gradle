@@ -111,9 +111,11 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
-    // Jetpack Media3 ExoPlayer for synchronized video slot playback (foundation for Media3 Transformer in M5)
+    // Jetpack Media3 1.11.1 (ExoPlayer preview + Transformer MP4 rendering & effects)
     def media3Version = "1.11.1"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-transformer:$media3Version")
+    implementation("androidx.media3:media3-effect:$media3Version")
     implementation("androidx.media3:media3-common:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
 

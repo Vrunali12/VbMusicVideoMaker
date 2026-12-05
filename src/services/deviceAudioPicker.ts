@@ -94,18 +94,44 @@ export async function pickDeviceAudioTrack(
       // Fallback to content:// URI if keepLocalCopy is not needed or unavailable
     }
 
-    const metadata = await getDeviceAudioMetadata(playableUri);
+    let metadata;
+    try {
+      metadata = await getDeviceAudioMetadata(playableUri);
+    } catch {
+      return {
+        cancelled: false,
+        track: null,
+        error:
+          'Unable to read this audio file. Please choose a valid MP3, M4A, AAC, or WAV track on your phone.',
+      };
+    }
+
+    if (!Number.isFinite(metadata.durationSec) || metadata.durationSec <= 0) {
+      return {
+        cancelled: false,
+        track: null,
+        error:
+          'The selected audio file appears empty or unreadable. Please choose another track.',
+      };
+    }
+
+    const cleanTitle = metadata.title?.trim();
+    const displayTitle =
+      cleanTitle && cleanTitle.length > 0
+        ? cleanTitle
+        : stripFileExtension(fileName);
 
     const track: MusicTrack = {
       id: `device_${Date.now()}`,
-      title: metadata.title ?? stripFileExtension(fileName),
-      artist: metadata.artist ?? 'Device Audio',
-      mood: 'Custom File',
+      title: displayTitle,
+      artist: metadata.artist?.trim() || fileName,
+      mood: metadata.mimeType?.replace('audio/', '').toUpperCase() || 'Custom File',
       uri: playableUri,
       sourceType: 'device',
       durationSec: metadata.durationSec,
       startOffsetSec: 0,
       volume: defaultVolume,
+      fadeIn: false,
       fadeOut: defaultFadeOut,
     };
 

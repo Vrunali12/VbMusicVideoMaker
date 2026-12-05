@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -7,24 +7,28 @@ import {
   View,
 } from 'react-native';
 import {
-  SAMPLE_MUSIC_TRACKS,
+  filterSampleMusicTracks,
+  MUSIC_CATEGORIES,
   SampleMusicTrack,
 } from '../../data/sampleMusic';
 import { AudioPreviewPlaybackInfo } from '../../services/audioPreview';
 import { COLORS } from '../../theme/colors';
-import { MusicTrack } from '../../types/project';
+import { MusicCategory, MusicTrack } from '../../types/project';
 import { TemplateMusicPreset } from '../../types/template';
+import { formatPlaybackTime } from '../../utils/timelineEngine';
 
 interface MusicPanelProps {
   defaultPreset: TemplateMusicPreset;
   currentMusic: MusicTrack | null;
   previewingTrackId: string | null;
   previewInfo: AudioPreviewPlaybackInfo | null;
+  onOpenLibrary: (tab: 'builtin' | 'device') => void;
   onTogglePreview: (track: SampleMusicTrack) => void;
   onToggleCurrentMusicPreview: () => void;
   onSelectTrack: (track: SampleMusicTrack) => void;
   onPickDeviceAudio: () => void;
   onChangeVolume: (volume: number) => void;
+  onToggleFadeIn: () => void;
   onToggleFadeOut: () => void;
   onRemoveMusic: () => void;
   onResetDefaultMusic: () => void;
@@ -37,23 +41,33 @@ export function MusicPanel({
   currentMusic,
   previewingTrackId,
   previewInfo,
+  onOpenLibrary,
   onTogglePreview,
   onToggleCurrentMusicPreview,
   onSelectTrack,
   onPickDeviceAudio,
   onChangeVolume,
+  onToggleFadeIn,
   onToggleFadeOut,
   onRemoveMusic,
   onResetDefaultMusic,
 }: MusicPanelProps) {
+  const [quickCategory, setQuickCategory] = useState<MusicCategory>('All');
   const isDeviceTrack = currentMusic?.sourceType === 'device';
   const isCurrentPreviewing =
     currentMusic !== null && previewingTrackId === currentMusic.id;
 
+  const filteredTracks = useMemo(
+    () => filterSampleMusicTracks(quickCategory),
+    [quickCategory],
+  );
+
   return (
     <View style={styles.container}>
       <View style={styles.currentHeader}>
-        <View style={styles.currentInfo}>
+        <Pressable
+          onPress={() => onOpenLibrary(isDeviceTrack ? 'device' : 'builtin')}
+          style={styles.currentInfo}>
           <View style={styles.titleLine}>
             <Text style={styles.sectionLabel} numberOfLines={1}>
               {currentMusic ? `♪ ${currentMusic.title}` : 'No Music Selected'}
@@ -69,7 +83,9 @@ export function MusicPanel({
                     styles.sourceBadgeText,
                     isDeviceTrack && styles.sourceBadgeTextDevice,
                   ]}>
-                  {isDeviceTrack ? 'Device Audio' : 'Template / Sample'}
+                  {isDeviceTrack
+                    ? 'My Music'
+                    : (currentMusic.category ?? 'Built-in')}
                 </Text>
               </View>
             ) : null}
@@ -77,13 +93,23 @@ export function MusicPanel({
           <Text style={styles.subLabel} numberOfLines={1}>
             {currentMusic
               ? isDeviceTrack
-                ? `Custom file · ${currentMusic.durationSec}s · Vol ${Math.round(currentMusic.volume * 100)}%`
-                : `${currentMusic.bpm ?? defaultPreset.bpm} BPM · ${currentMusic.mood ?? defaultPreset.mood} · Vol ${Math.round(currentMusic.volume * 100)}%`
-              : `Template Default: ${defaultPreset.title} (${defaultPreset.bpm} BPM)`}
+                ? `${formatPlaybackTime(currentMusic.durationSec)} · ${currentMusic.artist ?? 'Custom'} · Vol ${Math.round(currentMusic.volume * 100)}%`
+                : `${formatPlaybackTime(currentMusic.durationSec)} · ${currentMusic.bpm ?? defaultPreset.bpm} BPM · Rec: ${defaultPreset.recommendedCategory}`
+              : `Recommended: ${defaultPreset.recommendedCategory} · Tap Library`}
           </Text>
-        </View>
+        </Pressable>
 
         <View style={styles.headerActions}>
+          <Pressable
+            onPress={() => onOpenLibrary('builtin')}
+            style={({ pressed }) => [
+              styles.smallChip,
+              styles.libraryBtn,
+              pressed && styles.pressed,
+            ]}>
+            <Text style={styles.libraryBtnText}>Library</Text>
+          </Pressable>
+
           <Pressable
             onPress={onPickDeviceAudio}
             style={({ pressed }) => [
@@ -92,11 +118,11 @@ export function MusicPanel({
               pressed && styles.pressed,
             ]}>
             <Text style={styles.deviceBtnText}>
-              {isDeviceTrack ? 'Replace Audio' : '+ Device Audio'}
+              {isDeviceTrack ? 'Replace' : '+ My Music'}
             </Text>
           </Pressable>
 
-          {isDeviceTrack && currentMusic ? (
+          {currentMusic ? (
             <Pressable
               onPress={onToggleCurrentMusicPreview}
               style={({ pressed }) => [
@@ -140,7 +166,10 @@ export function MusicPanel({
       </View>
 
       {currentMusic ? (
-        <View style={styles.controlsRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.controlsRow}>
           <Text style={styles.controlLabel}>Vol</Text>
           {VOLUME_STEPS.map(step => {
             const isSelected = Math.abs(currentMusic.volume - step) < 0.08;
@@ -164,21 +193,35 @@ export function MusicPanel({
           })}
 
           <Pressable
+            onPress={onToggleFadeIn}
+            style={[
+              styles.volChip,
+              currentMusic.fadeIn && styles.fadeChipActive,
+            ]}>
+            <Text
+              style={[
+                styles.volChipText,
+                currentMusic.fadeIn && styles.fadeChipTextActive,
+              ]}>
+              Fade In {currentMusic.fadeIn ? 'ON' : 'OFF'}
+            </Text>
+          </Pressable>
+
+          <Pressable
             onPress={onToggleFadeOut}
             style={[
               styles.volChip,
-              styles.fadeChip,
               currentMusic.fadeOut && styles.fadeChipActive,
             ]}>
             <Text
               style={[
                 styles.volChipText,
-                currentMusic.fadeOut && styles.volChipTextActive,
+                currentMusic.fadeOut && styles.fadeChipTextActive,
               ]}>
               Fade Out {currentMusic.fadeOut ? 'ON' : 'OFF'}
             </Text>
           </Pressable>
-        </View>
+        </ScrollView>
       ) : null}
 
       {previewInfo ? (
@@ -207,8 +250,36 @@ export function MusicPanel({
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.categoryRow}>
+        {MUSIC_CATEGORIES.map(category => {
+          const active = quickCategory === category;
+          const isRecommended =
+            category === defaultPreset.recommendedCategory;
+          return (
+            <Pressable
+              key={category}
+              onPress={() => setQuickCategory(category)}
+              style={[
+                styles.categoryPill,
+                active && styles.categoryPillActive,
+              ]}>
+              <Text
+                style={[
+                  styles.categoryPillText,
+                  active && styles.categoryPillTextActive,
+                ]}>
+                {isRecommended ? `★ ${category}` : category}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.trackList}>
-        {SAMPLE_MUSIC_TRACKS.map(track => {
+        {filteredTracks.map(track => {
           const isSelected = currentMusic?.id === track.id;
           const isPreviewing = previewingTrackId === track.id;
           const isTemplateDefault = defaultPreset.id === track.id;
@@ -221,13 +292,14 @@ export function MusicPanel({
                 <Text style={styles.trackTitle} numberOfLines={1}>
                   {track.title}
                 </Text>
-                {isTemplateDefault ? (
-                  <Text style={styles.defaultTag}>Preset</Text>
-                ) : null}
+                <Text style={styles.categoryBadge}>
+                  {isTemplateDefault ? 'Preset' : track.category}
+                </Text>
               </View>
 
               <Text style={styles.trackMeta} numberOfLines={1}>
-                {track.bpm} BPM · {track.mood}
+                {formatPlaybackTime(track.durationSec)} · {track.bpm} BPM ·{' '}
+                {track.mood}
               </Text>
 
               <View style={styles.trackActions}>
@@ -243,7 +315,7 @@ export function MusicPanel({
                       styles.previewBtnText,
                       isPreviewing && styles.previewBtnTextActive,
                     ]}>
-                    {isPreviewing ? '⏹ Stop' : '▶ Preview'}
+                    {isPreviewing ? '⏹ Stop' : '▶ Play'}
                   </Text>
                 </Pressable>
 
@@ -273,16 +345,16 @@ export function MusicPanel({
 
 const styles = StyleSheet.create({
   container: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingTop: 10,
     paddingBottom: 10,
-    gap: 8,
+    gap: 7,
   },
   currentHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 6,
   },
   currentInfo: {
     flex: 1,
@@ -338,6 +410,15 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  libraryBtn: {
+    backgroundColor: COLORS.accent,
+    borderColor: COLORS.accent,
+  },
+  libraryBtnText: {
+    color: COLORS.white,
+    fontSize: 11,
+    fontWeight: '800',
+  },
   deviceBtn: {
     backgroundColor: COLORS.secondarySoft,
     borderColor: COLORS.secondaryAccent,
@@ -378,9 +459,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accentSoft,
     borderColor: COLORS.accent,
   },
-  fadeChip: {
-    marginLeft: 'auto',
-  },
   fadeChipActive: {
     backgroundColor: COLORS.secondarySoft,
     borderColor: COLORS.secondaryAccent,
@@ -391,7 +469,54 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   volChipTextActive: {
-    color: COLORS.textPrimary,
+    color: COLORS.accent,
+  },
+  fadeChipTextActive: {
+    color: COLORS.secondaryAccent,
+  },
+  categoryRow: {
+    gap: 6,
+    paddingVertical: 1,
+  },
+  categoryPill: {
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  categoryPillActive: {
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accent,
+  },
+  categoryPillText: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  categoryPillTextActive: {
+    color: COLORS.accent,
+  },
+  routingBanner: {
+    backgroundColor: COLORS.secondarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.secondaryAccent,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
+  routingBannerWarn: {
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+    borderColor: COLORS.warning,
+  },
+  routingBannerText: {
+    color: COLORS.secondaryAccent,
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  routingBannerWarnText: {
+    color: COLORS.warning,
   },
   trackList: {
     gap: 8,
@@ -414,23 +539,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 6,
+    gap: 4,
   },
   trackTitle: {
-    flex: 1,
     color: COLORS.textPrimary,
     fontSize: 12,
     fontWeight: '700',
+    flex: 1,
   },
-  defaultTag: {
+  categoryBadge: {
     color: COLORS.secondaryAccent,
     fontSize: 9,
     fontWeight: '800',
     backgroundColor: COLORS.secondarySoft,
     paddingHorizontal: 5,
     paddingVertical: 2,
-    borderRadius: 5,
-    overflow: 'hidden',
+    borderRadius: 4,
   },
   trackMeta: {
     color: COLORS.textSecondary,
@@ -451,16 +575,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   previewBtnActive: {
-    borderColor: COLORS.warning,
-    backgroundColor: 'rgba(245, 158, 11, 0.16)',
+    borderColor: COLORS.secondaryAccent,
+    backgroundColor: COLORS.secondarySoft,
   },
   previewBtnText: {
-    color: COLORS.textSecondary,
+    color: COLORS.textPrimary,
     fontSize: 10,
     fontWeight: '700',
   },
   previewBtnTextActive: {
-    color: COLORS.warning,
+    color: COLORS.secondaryAccent,
   },
   selectBtn: {
     flex: 1,
@@ -485,25 +609,5 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.78,
-  },
-  routingBanner: {
-    backgroundColor: COLORS.secondarySoft,
-    borderWidth: 1,
-    borderColor: COLORS.secondaryAccent,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  routingBannerWarn: {
-    backgroundColor: 'rgba(245, 158, 11, 0.14)',
-    borderColor: COLORS.warning,
-  },
-  routingBannerText: {
-    color: COLORS.textPrimary,
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  routingBannerWarnText: {
-    color: COLORS.warning,
   },
 });
