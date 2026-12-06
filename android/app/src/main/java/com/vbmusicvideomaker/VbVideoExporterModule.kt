@@ -60,6 +60,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
 
@@ -71,6 +72,9 @@ class VbVideoExporterModule(
   private val prepExecutor = Executors.newSingleThreadExecutor()
   private val isExporting = AtomicBoolean(false)
   private val isCancelled = AtomicBoolean(false)
+  private val exportSessionSeq = AtomicLong(0L)
+  @Volatile
+  private var currentSessionId: Long = 0L
 
   private var activeTransformer: Transformer? = null
   private var activePromise: Promise? = null
@@ -108,11 +112,13 @@ class VbVideoExporterModule(
     }
 
     isCancelled.set(false)
+    val sessionId = exportSessionSeq.incrementAndGet()
+    currentSessionId = sessionId
     activePromise = promise
 
     val slotsArray = config.getArray("slots")
     if (slotsArray == null || slotsArray.size() == 0) {
-      finishWithError("INVALID_CONFIG", "No slots provided for MP4 export.")
+      finishWithError("INVALID_CONFIG", "No slots provided for MP4 export.", sessionId)
       return
     }
 
@@ -130,6 +136,7 @@ class VbVideoExporterModule(
       finishWithError(
         "INSUFFICIENT_STORAGE",
         "Not enough free storage space to render MP4 video. Please free at least 60 MB and try again.",
+        sessionId,
       )
       return
     }
@@ -143,6 +150,7 @@ class VbVideoExporterModule(
         finishWithError(
           "STORAGE_PERMISSION_DENIED",
           "Storage permission is required to save videos to Gallery on this Android version.",
+          sessionId,
         )
         return
       }
@@ -169,8 +177,8 @@ class VbVideoExporterModule(
 
         val slotCount = slotsArray.size()
         for (i in 0 until slotCount) {
-          if (isCancelled.get()) {
-            cancelCleanupAndReject()
+          if (!isSessionActive(sessionId)) {
+            cancelCleanupAndReject(sessionId)
             return@execute
           }
 
@@ -252,6 +260,9 @@ class VbVideoExporterModule(
               var passIndex = 0
               while (remainingMs > 0L) {
                 val segmentMs = min(sourceDurationMs, remainingMs)
+                if (segmentMs < 150L && passIndex > 0) {
+                  break
+                }
                 val segDurationSec = segmentMs / 1000f
                 val passTransition = if (passIndex == 0) transition else "none"
                 val clippedItem = MediaItem.Builder()
@@ -284,8 +295,8 @@ class VbVideoExporterModule(
           }
         }
 
-        if (isCancelled.get()) {
-          cancelCleanupAndReject()
+        if (!isSessionActive(sessionId)) {
+          cancelCleanupAndReject(sessionId)
           return@execute
         }
 
@@ -446,11 +457,12 @@ class VbVideoExporterModule(
           .build()
 
         mainHandler.post {
-          if (isCancelled.get()) {
-            cancelCleanupAndReject()
+          if (!isSessionActive(sessionId)) {
+            cancelCleanupAndReject(sessionId)
             return@post
           }
           startMedia3Transformer(
+            sessionId = sessionId,
             composition = composition,
             tempMp4File = tempMp4File,
             displayFileName = displayFileName,
@@ -465,12 +477,18 @@ class VbVideoExporterModule(
         finishWithError(
           "PREPARE_FAILED",
           e.message ?: "Failed to prepare media clips for MP4 export.",
+          sessionId,
         )
       }
     }
   }
 
+  private fun isSessionActive(sessionId: Long): Boolean {
+    return currentSessionId == sessionId && !isCancelled.get()
+  }
+
   private fun startMedia3Transformer(
+    sessionId: Long,
     composition: Composition,
     tempMp4File: File,
     displayFileName: String,
@@ -509,14 +527,18 @@ class VbVideoExporterModule(
               "videoMime=${exportResult.videoMimeType} audioMime=${exportResult.audioMimeType}",
           )
 
-          if (isCancelled.get()) {
-            cancelCleanupAndReject()
+          if (!isSessionActive(sessionId)) {
+            cancelCleanupAndReject(sessionId)
             return
           }
 
           emitProgress(97, "Saving MP4 to Gallery...")
           prepExecutor.execute {
             try {
+              if (!isSessionActive(sessionId)) {
+                cancelCleanupAndReject(sessionId)
+                return@execute
+              }
               val savedInfo = saveMp4ToGallery(tempMp4File, displayFileName)
               val resultMap = Arguments.createMap().apply {
                 putString("uri", savedInfo.contentUri)
@@ -539,11 +561,12 @@ class VbVideoExporterModule(
                 )
               }
               emitProgress(100, "Export complete!")
-              finishWithSuccess(resultMap)
+              finishWithSuccess(resultMap, sessionId)
             } catch (e: Exception) {
               finishWithError(
                 "GALLERY_SAVE_FAILED",
                 e.message ?: "Rendered MP4 but could not save to Gallery.",
+                sessionId,
               )
             }
           }
@@ -556,8 +579,8 @@ class VbVideoExporterModule(
         ) {
           stopProgressPolling()
           activeTransformer = null
-          if (isCancelled.get()) {
-            cancelCleanupAndReject()
+          if (!isSessionActive(sessionId)) {
+            cancelCleanupAndReject(sessionId)
             return
           }
           val codeName = exportException.errorCodeName
@@ -574,6 +597,7 @@ class VbVideoExporterModule(
             "EXPORT_FAILED_$codeName",
             exportException.localizedMessage
               ?: "MP4 rendering failed ($codeName).",
+            sessionId,
           )
         }
       }
@@ -592,7 +616,7 @@ class VbVideoExporterModule(
       val runnable = object : Runnable {
         override fun run() {
           val current = activeTransformer ?: return
-          if (isCancelled.get() || !isExporting.get()) return
+          if (!isSessionActive(sessionId) || !isExporting.get()) return
           val state = current.getProgress(progressHolder)
           if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
             val mappedProgress = 15 + ((progressHolder.progress.coerceIn(0, 100) / 100f) * 80f).toInt()
@@ -608,6 +632,7 @@ class VbVideoExporterModule(
       finishWithError(
         "TRANSFORMER_START_FAILED",
         e.message ?: "Unable to start Media3 Transformer.",
+        sessionId,
       )
     }
   }
@@ -618,6 +643,7 @@ class VbVideoExporterModule(
       promise.resolve(false)
       return
     }
+    val cancelledSessionId = currentSessionId
     isCancelled.set(true)
     mainHandler.post {
       stopProgressPolling()
@@ -626,7 +652,7 @@ class VbVideoExporterModule(
       } catch (_: Exception) {
       }
       activeTransformer = null
-      cancelCleanupAndReject()
+      cancelCleanupAndReject(cancelledSessionId)
       promise.resolve(true)
     }
   }
@@ -747,33 +773,36 @@ class VbVideoExporterModule(
     }
 
     val outputBitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(outputBitmap)
-    val scale = max(
-      targetWidth.toFloat() / rotated.width.toFloat(),
-      targetHeight.toFloat() / rotated.height.toFloat(),
-    )
-    val scaledW = rotated.width * scale
-    val scaledH = rotated.height * scale
-    val dx = (targetWidth - scaledW) / 2f
-    val dy = (targetHeight - scaledH) / 2f
+    try {
+      val canvas = Canvas(outputBitmap)
+      canvas.drawColor(android.graphics.Color.BLACK)
+      val scale = max(
+        targetWidth.toFloat() / rotated.width.toFloat(),
+        targetHeight.toFloat() / rotated.height.toFloat(),
+      )
+      val scaledW = rotated.width * scale
+      val scaledH = rotated.height * scale
+      val dx = (targetWidth - scaledW) / 2f
+      val dy = (targetHeight - scaledH) / 2f
 
-    val matrix = Matrix().apply {
-      postScale(scale, scale)
-      postTranslate(dx, dy)
+      val matrix = Matrix().apply {
+        postScale(scale, scale)
+        postTranslate(dx, dy)
+      }
+      val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+      canvas.drawBitmap(rotated, matrix, paint)
+      FileOutputStream(outFile).use { fos ->
+        outputBitmap.compress(Bitmap.CompressFormat.JPEG, 94, fos)
+      }
+      return outFile
+    } finally {
+      if (!rotated.isRecycled) {
+        rotated.recycle()
+      }
+      if (!outputBitmap.isRecycled) {
+        outputBitmap.recycle()
+      }
     }
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    canvas.drawBitmap(rotated, matrix, paint)
-    if (!rotated.isRecycled) {
-      rotated.recycle()
-    }
-
-    FileOutputStream(outFile).use { fos ->
-      outputBitmap.compress(Bitmap.CompressFormat.JPEG, 94, fos)
-    }
-    if (!outputBitmap.isRecycled) {
-      outputBitmap.recycle()
-    }
-    return outFile
   }
 
   private fun readExifOrientation(uri: Uri): Int {
@@ -1053,7 +1082,13 @@ class VbVideoExporterModule(
     }
   }
 
-  private fun finishWithSuccess(result: com.facebook.react.bridge.WritableMap) {
+  private fun finishWithSuccess(
+    result: com.facebook.react.bridge.WritableMap,
+    sessionId: Long = currentSessionId,
+  ) {
+    if (sessionId != currentSessionId) {
+      return
+    }
     val promise = activePromise
     activePromise = null
     disposeActiveOverlayBitmaps(delayed = false)
@@ -1062,7 +1097,14 @@ class VbVideoExporterModule(
     promise?.resolve(result)
   }
 
-  private fun finishWithError(code: String, message: String) {
+  private fun finishWithError(
+    code: String,
+    message: String,
+    sessionId: Long = currentSessionId,
+  ) {
+    if (sessionId != currentSessionId) {
+      return
+    }
     stopProgressPolling()
     val promise = activePromise
     activePromise = null
@@ -1072,7 +1114,10 @@ class VbVideoExporterModule(
     promise?.reject(code, message)
   }
 
-  private fun cancelCleanupAndReject() {
+  private fun cancelCleanupAndReject(sessionId: Long = currentSessionId) {
+    if (sessionId != currentSessionId) {
+      return
+    }
     stopProgressPolling()
     val promise = activePromise
     activePromise = null

@@ -66,7 +66,7 @@ describe('Video Exporter Config & Dimensions', () => {
       ...baseProject,
       slots: filledSlots,
       textOverlays: baseProject.textOverlays.map((ov, i) =>
-        i === 0 ? { ...ov, text: '  ' } : ov,
+        i === 0 ? { ...ov, text: '  ' } : { ...ov, visible: i === 1 },
       ),
     };
 
@@ -78,10 +78,23 @@ describe('Video Exporter Config & Dimensions', () => {
     expect(config.slots[2].transition).toBe(filledSlots[2].slot.transition);
     expect(config.music?.rawResourceName).toBeDefined();
     expect(config.music?.fadeOut).toBe(true);
-    // Blank overlay filtered out
+    // Blank and hidden overlays filtered out
     expect(config.textOverlays.every(ov => ov.text.trim().length > 0)).toBe(
       true,
     );
+
+    const withHidden = buildExportConfig(
+      {
+        ...baseProject,
+        slots: filledSlots,
+        textOverlays: baseProject.textOverlays.map(ov => ({
+          ...ov,
+          visible: false,
+        })),
+      },
+      '720p',
+    );
+    expect(withHidden.textOverlays).toHaveLength(0);
   });
 
   it('formats byte sizes consistently', () => {

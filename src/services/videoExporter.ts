@@ -88,6 +88,18 @@ const nativeExporter = NativeModules.VbVideoExporterModule as
   | NativeVbVideoExporterModule
   | undefined;
 
+let cachedExportEmitter: NativeEventEmitter | null = null;
+
+function getExportEmitter(): NativeEventEmitter | null {
+  if (Platform.OS !== 'android' || !nativeExporter) {
+    return null;
+  }
+  if (!cachedExportEmitter) {
+    cachedExportEmitter = new NativeEventEmitter(nativeExporter);
+  }
+  return cachedExportEmitter;
+}
+
 export function getExportDimensions(
   aspectRatio: AspectRatio,
   quality: ExportQuality,
@@ -219,10 +231,10 @@ export async function ensureExportStoragePermission(): Promise<boolean> {
 export function subscribeExportProgress(
   listener: (event: ExportProgressEvent) => void,
 ): EmitterSubscription | null {
-  if (Platform.OS !== 'android' || !nativeExporter) {
+  const emitter = getExportEmitter();
+  if (!emitter) {
     return null;
   }
-  const emitter = new NativeEventEmitter(nativeExporter);
   return emitter.addListener('VbVideoExportProgress', (raw: Object) => {
     const evt = raw as Partial<ExportProgressEvent> | null;
     listener({

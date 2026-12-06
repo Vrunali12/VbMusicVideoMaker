@@ -76,6 +76,8 @@ export function ExportModal({
         setStageText(prev =>
           prev.includes('%') ? prev : 'Resuming render status...',
         );
+      } else if (!exportInFlightRef.current && nextState !== 'active') {
+        setIsPreviewPaused(true);
       }
     });
 
@@ -197,7 +199,7 @@ export function ExportModal({
   }
 
   const activeTextCount = project.textOverlays.filter(
-    ov => ov.text.trim().length > 0,
+    ov => ov.visible !== false && ov.text.trim().length > 0,
   ).length;
 
   return (

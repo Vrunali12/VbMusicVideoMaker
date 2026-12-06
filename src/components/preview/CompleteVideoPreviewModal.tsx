@@ -68,6 +68,9 @@ export function CompleteVideoPreviewModal({
   const prevSlotStateRef = useRef<TemplateSlotState | null>(null);
   const currentTimeRef = useRef(0);
   const isManualSeekRef = useRef(false);
+  const previewSessionRef = useRef(0);
+  const isPlayingRef = useRef(false);
+  const lastNativeSeekAtRef = useRef(0);
 
   const { segments, totalDurationSec } = useMemo(
     () => buildTimelineSegments(project.slots),
@@ -89,6 +92,7 @@ export function CompleteVideoPreviewModal({
       if (!project.music) {
         return;
       }
+      const sessionId = ++previewSessionRef.current;
       const vol = computeEffectiveAudioVolume(
         project.music.volume,
         project.music.fadeOut,
@@ -100,6 +104,10 @@ export function CompleteVideoPreviewModal({
       audioStartedRef.current = true;
       try {
         await playAudioTrack(project.music, startSec * 1000, vol);
+        if (sessionId !== previewSessionRef.current || !isPlayingRef.current) {
+          audioStartedRef.current = false;
+          await stopAudioPreview().catch(() => {});
+        }
       } catch {
         audioStartedRef.current = false;
       }
@@ -108,6 +116,8 @@ export function CompleteVideoPreviewModal({
   );
 
   const stopEverything = useCallback(() => {
+    previewSessionRef.current += 1;
+    isPlayingRef.current = false;
     setIsPlaying(false);
     setIsBuffering(false);
     audioStartedRef.current = false;
@@ -130,10 +140,13 @@ export function CompleteVideoPreviewModal({
     prevSlotStateRef.current = null;
     setSeekTargetClipMs(0);
     setSeekVersion(v => v + 1);
+    isPlayingRef.current = true;
     setIsPlaying(true);
     syncMusicStart(0);
 
     return () => {
+      previewSessionRef.current += 1;
+      isPlayingRef.current = false;
       stopAudioPreview().catch(() => {});
       audioStartedRef.current = false;
     };
@@ -146,6 +159,7 @@ export function CompleteVideoPreviewModal({
     }
     const sub = AppState.addEventListener('change', state => {
       if (state !== 'active') {
+        isPlayingRef.current = false;
         setIsPlaying(false);
         pauseAudioPreview().catch(() => {});
       }
@@ -234,6 +248,8 @@ export function CompleteVideoPreviewModal({
       if (nextTime >= totalDurationSec) {
         currentTimeRef.current = totalDurationSec;
         setCurrentTimeSec(totalDurationSec);
+        previewSessionRef.current += 1;
+        isPlayingRef.current = false;
         setIsPlaying(false);
         audioStartedRef.current = false;
         stopAudioPreview().catch(() => {});
@@ -266,6 +282,7 @@ export function CompleteVideoPreviewModal({
 
   const handleTogglePlayPause = useCallback(async () => {
     if (isPlaying) {
+      isPlayingRef.current = false;
       setIsPlaying(false);
       await pauseAudioPreview().catch(() => {});
       return;
@@ -279,16 +296,18 @@ export function CompleteVideoPreviewModal({
       prevSlotStateRef.current = null;
       setSeekTargetClipMs(0);
       setSeekVersion(v => v + 1);
+      isPlayingRef.current = true;
       setIsPlaying(true);
       await syncMusicStart(0);
       return;
     }
 
+    isPlayingRef.current = true;
     setIsPlaying(true);
     if (project.music) {
       if (audioStartedRef.current) {
         const resumed = await resumeAudioPreview().catch(() => false);
-        if (!resumed) {
+        if (!resumed && isPlayingRef.current) {
           await syncMusicStart(currentTimeRef.current);
         }
       } else {
@@ -307,15 +326,22 @@ export function CompleteVideoPreviewModal({
     prevSlotStateRef.current = null;
     setSeekTargetClipMs(0);
     setSeekVersion(v => v + 1);
+    isPlayingRef.current = true;
     setIsPlaying(true);
     await syncMusicStart(0);
   }, [syncMusicStart]);
 
   const seekToTime = useCallback(
-    async (targetSec: number) => {
+    async (targetSec: number, commitNativeSeek: boolean = true) => {
       const clamped = Math.max(0, Math.min(totalDurationSec, targetSec));
       currentTimeRef.current = clamped;
       setCurrentTimeSec(clamped);
+
+      const now = Date.now();
+      if (!commitNativeSeek && now - lastNativeSeekAtRef.current < 110) {
+        return;
+      }
+      lastNativeSeekAtRef.current = now;
 
       const targetState = getActiveSegmentAtTime(segments, clamped);
       if (targetState) {
@@ -341,13 +367,13 @@ export function CompleteVideoPreviewModal({
   );
 
   const handleScrubTouch = useCallback(
-    (event: GestureResponderEvent) => {
+    (event: GestureResponderEvent, commitNativeSeek: boolean = true) => {
       if (barWidth <= 0 || totalDurationSec <= 0) {
         return;
       }
       const x = Math.max(0, Math.min(barWidth, event.nativeEvent.locationX));
       const targetSec = (x / barWidth) * totalDurationSec;
-      seekToTime(targetSec);
+      seekToTime(targetSec, commitNativeSeek);
     },
     [barWidth, seekToTime, totalDurationSec],
   );
@@ -537,8 +563,9 @@ export function CompleteVideoPreviewModal({
           <View
             onLayout={e => setBarWidth(Math.max(1, e.nativeEvent.layout.width))}
             onStartShouldSetResponder={() => true}
-            onResponderGrant={handleScrubTouch}
-            onResponderMove={handleScrubTouch}
+            onResponderGrant={e => handleScrubTouch(e, true)}
+            onResponderMove={e => handleScrubTouch(e, false)}
+            onResponderRelease={e => handleScrubTouch(e, true)}
             style={styles.seekTrackWrap}>
             <View style={styles.seekTrackBg}>
               <View style={[styles.seekTrackFill, { width: `${progressPct}%` }]} />

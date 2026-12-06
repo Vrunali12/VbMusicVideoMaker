@@ -141,13 +141,25 @@ export async function pickMediaForSlots(
   acceptedType: SlotAcceptedType,
   selectionLimit: number = 1,
 ): Promise<PickMediaResult> {
-  const response = await launchImageLibrary({
-    mediaType: mapAcceptedTypeToPickerMediaType(acceptedType),
-    selectionLimit,
-    quality: 1,
-    videoQuality: 'high',
-    includeExtra: true,
-  });
+  let response;
+  try {
+    response = await launchImageLibrary({
+      mediaType: mapAcceptedTypeToPickerMediaType(acceptedType),
+      selectionLimit,
+      quality: 1,
+      videoQuality: 'high',
+      includeExtra: true,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Unable to open device media gallery.';
+    return {
+      cancelled: false,
+      assets: [],
+      rejectedCount: 0,
+      error: message,
+    };
+  }
 
   if (response.didCancel) {
     return { cancelled: true, assets: [], rejectedCount: 0 };

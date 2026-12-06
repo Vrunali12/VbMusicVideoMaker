@@ -125,6 +125,21 @@ describe('Milestone 6 Template Catalog, Categories, Favorites & Recent History',
       expect(config.slots).toHaveLength(template.slots.length);
       expect(config.textOverlays.length).toBeGreaterThanOrEqual(1);
       expect(config.music?.rawResourceName).toBeDefined();
+
+      // Integrity audit across all 16 templates: unique slot/overlay IDs and valid timing bounds
+      const slotIds = template.slots.map(s => s.id);
+      expect(new Set(slotIds).size).toBe(template.slots.length);
+      const overlayIds = template.textOverlays.map(o => o.id);
+      expect(new Set(overlayIds).size).toBe(template.textOverlays.length);
+      const totalSec = template.slots.reduce((sum, s) => sum + s.durationSec, 0);
+      for (const s of template.slots) {
+        expect(s.durationSec).toBeGreaterThanOrEqual(0.6);
+      }
+      for (const ov of template.textOverlays) {
+        expect(ov.startTimeSec).toBeGreaterThanOrEqual(0);
+        expect(ov.endTimeSec).toBeGreaterThan(ov.startTimeSec);
+        expect(ov.endTimeSec).toBeLessThanOrEqual(Number((totalSec + 0.05).toFixed(2)));
+      }
     }
   });
 });

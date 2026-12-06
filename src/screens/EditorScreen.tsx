@@ -124,7 +124,10 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
         baselineHeightRef.current > 0 && currentHeightRef.current > 0
           ? Math.max(0, baselineHeightRef.current - currentHeightRef.current)
           : 0;
-      const extraPadding = Math.max(0, imeHeight - osShrink);
+      const extraPadding = Math.max(
+        0,
+        imeHeight - osShrink - safeAreaInsets.bottom,
+      );
       setKeyboardAvoidPadding(extraPadding);
     };
 
@@ -139,7 +142,7 @@ export function EditorScreen({ template, onBackToHome }: EditorScreenProps) {
       showSub.remove();
       hideSub.remove();
     };
-  }, []);
+  }, [safeAreaInsets.bottom]);
 
   const handleContainerLayout = useCallback(
     (event: LayoutChangeEvent) => {

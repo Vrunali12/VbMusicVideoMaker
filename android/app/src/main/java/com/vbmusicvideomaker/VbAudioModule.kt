@@ -26,6 +26,8 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
     private const val TAG = "VbAudioModule"
   }
 
+  private val playerLock = Any()
+  private var playbackToken: Long = 0L
   private var mediaPlayer: MediaPlayer? = null
   private var activeTrackName: String? = null
   private var currentVolume: Float = 0.85f
@@ -39,15 +41,29 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
     Log.i(TAG, "Audio focus changed: $focusChange")
     when (focusChange) {
       AudioManager.AUDIOFOCUS_LOSS -> {
-        val track = activeTrackName
-        releasePlayer()
-        emitEndedEvent(track)
+        val endedTrack = synchronized(playerLock) {
+          playbackToken += 1L
+          val track = activeTrackName
+          releasePlayerLocked()
+          track
+        }
+        emitEndedEvent(endedTrack)
       }
       AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-        mediaPlayer?.setVolume(currentVolume * 0.35f, currentVolume * 0.35f)
+        synchronized(playerLock) {
+          try {
+            mediaPlayer?.setVolume(currentVolume * 0.35f, currentVolume * 0.35f)
+          } catch (_: Exception) {
+          }
+        }
       }
       AudioManager.AUDIOFOCUS_GAIN -> {
-        mediaPlayer?.setVolume(currentVolume, currentVolume)
+        synchronized(playerLock) {
+          try {
+            mediaPlayer?.setVolume(currentVolume, currentVolume)
+          } catch (_: Exception) {
+          }
+        }
       }
     }
   }
@@ -69,8 +85,12 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
   override fun onHostResume() = Unit
 
   override fun onHostPause() {
-    val pausedTrack = activeTrackName
-    releasePlayer()
+    val pausedTrack = synchronized(playerLock) {
+      playbackToken += 1L
+      val track = activeTrackName
+      releasePlayerLocked()
+      track
+    }
     if (pausedTrack != null) {
       emitEndedEvent(pausedTrack)
     }
@@ -126,8 +146,13 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
     startPositionMs: Int,
     promise: Promise,
   ) {
+    var localPlayer: MediaPlayer? = null
     try {
-      releasePlayer()
+      val token = synchronized(playerLock) {
+        playbackToken += 1L
+        releasePlayerLocked()
+        playbackToken
+      }
 
       val audioAttrs = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -138,6 +163,7 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
       Log.i(TAG, "AudioFocus request result=$focusResult for $sourceLabel")
 
       val player = MediaPlayer()
+      localPlayer = player
       var resolvedResId = 0
       var resolvedEntryName = sourceLabel
 
@@ -149,6 +175,7 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
         )
         if (resolvedResId == 0) {
           Log.e(TAG, "Resource not found for '$rawName'")
+          player.release()
           abandonMediaAudioFocus()
           promise.reject(
             "RAW_NOT_FOUND",
@@ -159,6 +186,7 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
         resolvedEntryName = reactApplicationContext.resources.getResourceEntryName(resolvedResId)
         val afd = reactApplicationContext.resources.openRawResourceFd(resolvedResId)
         if (afd == null) {
+          player.release()
           abandonMediaAudioFocus()
           promise.reject(
             "MEDIA_INIT_ERROR",
@@ -176,30 +204,44 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
         player.setAudioAttributes(audioAttrs)
         player.setDataSource(reactApplicationContext, Uri.parse(uriString))
       } else {
+        player.release()
         abandonMediaAudioFocus()
         promise.reject("INVALID_SOURCE", "No audio resource or URI provided.")
         return
       }
 
       val clampedVol = volume.toFloat().coerceIn(0f, 1f)
-      currentVolume = clampedVol
       player.isLooping = loop
       player.setVolume(clampedVol, clampedVol)
 
       player.setOnCompletionListener {
-        Log.i(TAG, "MediaPlayer completed track=$activeTrackName loop=$loop")
-        if (!loop) {
-          val endedTrack = activeTrackName
-          releasePlayer()
-          emitEndedEvent(endedTrack)
+        var completedTrack: String? = null
+        synchronized(playerLock) {
+          if (token == playbackToken && mediaPlayer === player) {
+            Log.i(TAG, "MediaPlayer completed track=$activeTrackName loop=$loop")
+            if (!loop) {
+              completedTrack = activeTrackName
+              releasePlayerLocked()
+            }
+          }
+        }
+        if (!loop && completedTrack != null) {
+          emitEndedEvent(completedTrack)
         }
       }
 
       player.setOnErrorListener { _, what, extra ->
-        Log.e(TAG, "MediaPlayer error for '$resolvedEntryName': what=$what extra=$extra")
-        val failedTrack = activeTrackName
-        releasePlayer()
-        emitEndedEvent(failedTrack)
+        var failedTrack: String? = null
+        synchronized(playerLock) {
+          if (token == playbackToken && mediaPlayer === player) {
+            Log.e(TAG, "MediaPlayer error for '$resolvedEntryName': what=$what extra=$extra")
+            failedTrack = activeTrackName
+            releasePlayerLocked()
+          }
+        }
+        if (failedTrack != null) {
+          emitEndedEvent(failedTrack)
+        }
         true
       }
 
@@ -211,20 +253,49 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
         player.seekTo(targetMs)
       }
 
-      player.start()
-      if (!player.isPlaying) {
-        Log.e(TAG, "MediaPlayer start() did not enter playing state for '$resolvedEntryName'")
-        player.release()
-        abandonMediaAudioFocus()
-        promise.reject(
-          "AUDIO_START_FAILED",
-          "MediaPlayer failed to start playback for '$resolvedEntryName'.",
-        )
-        return
-      }
+      synchronized(playerLock) {
+        if (token != playbackToken) {
+          // Stopped or superseded while preparing; clean up silently
+          try {
+            player.reset()
+            player.release()
+          } catch (_: Exception) {
+          }
+          promise.resolve(
+            Arguments.createMap().apply {
+              putBoolean("started", false)
+              putString("trackName", resolvedEntryName)
+              putInt("resId", resolvedResId)
+              putInt("durationMs", durationMs)
+              putBoolean("isPlaying", false)
+              putDouble("playerVolume", clampedVol.toDouble())
+              putInt("streamVolume", audioManager.getStreamVolume(AudioManager.STREAM_MUSIC))
+              putInt("maxStreamVolume", audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+              putInt("routedDeviceType", -1)
+              putString("routedDeviceLabel", "Stopped")
+              putBoolean("isRemoteSubmix", false)
+            },
+          )
+          return
+        }
 
-      mediaPlayer = player
-      activeTrackName = resolvedEntryName
+        currentVolume = clampedVol
+        player.start()
+        if (!player.isPlaying) {
+          Log.e(TAG, "MediaPlayer start() did not enter playing state for '$resolvedEntryName'")
+          player.release()
+          abandonMediaAudioFocus()
+          promise.reject(
+            "AUDIO_START_FAILED",
+            "MediaPlayer failed to start playback for '$resolvedEntryName'.",
+          )
+          return
+        }
+
+        mediaPlayer = player
+        activeTrackName = resolvedEntryName
+      }
+      localPlayer = null
 
       val streamVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
       val maxStreamVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -250,7 +321,7 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
         putString("trackName", resolvedEntryName)
         putInt("resId", resolvedResId)
         putInt("durationMs", durationMs)
-        putBoolean("isPlaying", player.isPlaying)
+        putBoolean("isPlaying", true)
         putDouble("playerVolume", clampedVol.toDouble())
         putInt("streamVolume", streamVolume)
         putInt("maxStreamVolume", maxStreamVolume)
@@ -261,6 +332,10 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
       promise.resolve(result)
     } catch (ex: Exception) {
       Log.e(TAG, "Failed to play audio '$sourceLabel'", ex)
+      try {
+        localPlayer?.release()
+      } catch (_: Exception) {
+      }
       releasePlayer()
       promise.reject("AUDIO_PLAY_ERROR", ex.message ?: "Failed to play audio track.", ex)
     }
@@ -269,9 +344,11 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun pause(promise: Promise) {
     try {
-      mediaPlayer?.let { player ->
-        if (player.isPlaying) {
-          player.pause()
+      synchronized(playerLock) {
+        mediaPlayer?.let { player ->
+          if (player.isPlaying) {
+            player.pause()
+          }
         }
       }
       promise.resolve(true)
@@ -283,18 +360,20 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun resume(promise: Promise) {
     try {
-      val player = mediaPlayer
-      if (player == null) {
-        promise.resolve(false)
-        return
-      }
-      if (!player.isPlaying) {
-        val audioAttrs = AudioAttributes.Builder()
-          .setUsage(AudioAttributes.USAGE_MEDIA)
-          .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-          .build()
-        requestMediaAudioFocus(audioAttrs)
-        player.start()
+      synchronized(playerLock) {
+        val player = mediaPlayer
+        if (player == null) {
+          promise.resolve(false)
+          return
+        }
+        if (!player.isPlaying) {
+          val audioAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+          requestMediaAudioFocus(audioAttrs)
+          player.start()
+        }
       }
       promise.resolve(true)
     } catch (ex: Exception) {
@@ -305,19 +384,21 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun seekTo(positionMs: Int, promise: Promise) {
     try {
-      val player = mediaPlayer
-      if (player == null) {
-        promise.resolve(false)
-        return
-      }
-      val duration = player.duration
-      if (duration > 0) {
-        val clamped = if (player.isLooping) {
-          ((positionMs % duration) + duration) % duration
-        } else {
-          positionMs.coerceIn(0, duration)
+      synchronized(playerLock) {
+        val player = mediaPlayer
+        if (player == null) {
+          promise.resolve(false)
+          return
         }
-        player.seekTo(clamped)
+        val duration = player.duration
+        if (duration > 0) {
+          val clamped = if (player.isLooping) {
+            ((positionMs % duration) + duration) % duration
+          } else {
+            positionMs.coerceIn(0, duration)
+          }
+          player.seekTo(clamped)
+        }
       }
       promise.resolve(true)
     } catch (ex: Exception) {
@@ -328,9 +409,11 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun setVolume(volume: Double, promise: Promise) {
     try {
-      val clamped = volume.toFloat().coerceIn(0f, 1f)
-      currentVolume = clamped
-      mediaPlayer?.setVolume(clamped, clamped)
+      synchronized(playerLock) {
+        val clamped = volume.toFloat().coerceIn(0f, 1f)
+        currentVolume = clamped
+        mediaPlayer?.setVolume(clamped, clamped)
+      }
       promise.resolve(true)
     } catch (ex: Exception) {
       Log.e(TAG, "Failed to set volume", ex)
@@ -341,8 +424,11 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun stop(promise: Promise) {
     try {
-      Log.i(TAG, "Stopping MediaPlayer for track=$activeTrackName")
-      releasePlayer()
+      synchronized(playerLock) {
+        playbackToken += 1L
+        Log.i(TAG, "Stopping MediaPlayer for track=$activeTrackName")
+        releasePlayerLocked()
+      }
       promise.resolve(true)
     } catch (ex: Exception) {
       Log.e(TAG, "Failed to stop MediaPlayer", ex)
@@ -451,6 +537,13 @@ class VbAudioModule(reactContext: ReactApplicationContext) :
   }
 
   private fun releasePlayer() {
+    synchronized(playerLock) {
+      playbackToken += 1L
+      releasePlayerLocked()
+    }
+  }
+
+  private fun releasePlayerLocked() {
     try {
       mediaPlayer?.let { player ->
         if (player.isPlaying) {
